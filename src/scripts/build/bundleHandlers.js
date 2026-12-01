@@ -6,9 +6,10 @@ import ora from "ora";
 import { rollup } from "rollup";
 import * as sass from "sass";
 import { analyzeComponents } from "#scripts/analyze.js";
-import { runDefaultDocsBuild } from "#scripts/build/defaultDocsBuild.js";
 import { getDemoConfig } from "#scripts/build/configUtils.js";
+import { runDefaultDocsBuild } from "#scripts/build/defaultDocsBuild.js";
 import { MODULE_DIRS } from "#scripts/build/paths.js";
+import { emitTypeDeclarations } from "#scripts/build/typeDeclarations.ts";
 import { copyReadmeToDemo } from "#utils/copyReadmeToDemo.js";
 
 /**
@@ -53,21 +54,72 @@ async function runBuildStep(taskName, taskFn, successMsg, failMsg) {
 }
 
 /**
- * Builds the TypeScript definition files
- * @param {object} config - Rollup config for d.ts generation
- * @param {object} outputConfig - Output configuration for d.ts files
+ * Writes the package's `.d.ts` files to `dist/` from the Custom Elements
+ * Manifest. Call it after the docs step, which generates the manifest. Warns
+ * about any manifest type written as `any`, member left out, or framework
+ * types left out, to make the declarations type-check.
+ *
+ * With `skipDocs` it skips the step, because the manifest on disk may be stale
+ * or missing.
+ *
+ * @param {object} [options] - The build options.
+ * @param {boolean} [options.skipDocs] - If true, skips the step, because the docs step didn't write a fresh manifest. If false, writes the declarations.
+ * @param {boolean} [options.skipTypes] - If true, skips the step, so the package ships without `.d.ts` files. If false, writes the declarations.
+ * @param {object} [steps] - The steps to use instead of the defaults, for tests.
+ * @param {Function} [steps.emit] - The function that writes the declarations. Defaults to `emitTypeDeclarations`.
+ * @throws If there's no `custom-elements.json`, or the generated declarations still don't type-check after the repairs.
  */
-export async function buildTypeDefinitions(config, outputConfig) {
-  return runBuildStep(
+export async function buildTypeDefinitions(
+  { skipDocs, skipTypes } = {},
+  { emit = emitTypeDeclarations } = {},
+) {
+  if (skipTypes) {
+    ora().info(
+      "Type definitions skipped (--skip-types). The package ships without .d.ts files.",
+    );
+    return;
+  }
+  if (skipDocs) {
+    ora().info(
+      "Type definitions skipped. They're generated from the custom-elements.json the docs step writes.",
+    );
+    return;
+  }
+
+  const { anyTypes, droppedMembers, frameworkTypesError } = await runBuildStep(
     "Creating type definitions...",
     async () => {
-      const bundle = await rollup(config);
-      await bundle.write(outputConfig);
-      await bundle.close();
+      const result = emit();
+      if (!result.manifestFound) {
+        throw new Error(
+          "There's no custom-elements.json to generate the type definitions from. The docs step writes it, so check its output above.",
+        );
+      }
+      return result;
     },
     "Types files built.",
     "Darn! Type definitions failed.",
   );
+
+  if (anyTypes.length > 0) {
+    console.warn(
+      `These types from custom-elements.json don't type-check, so they're typed as any:\n${anyTypes
+        .map((key) => `  ${key}`)
+        .join("\n")}`,
+    );
+  }
+  if (droppedMembers.length > 0) {
+    console.warn(
+      `These members still don't type-check, so they're left out of the types:\n${droppedMembers
+        .map((key) => `  ${key}`)
+        .join("\n")}`,
+    );
+  }
+  if (frameworkTypesError) {
+    console.warn(
+      `The JSX, Solid, and Svelte element types don't type-check, so they're left out:\n${frameworkTypesError}`,
+    );
+  }
 }
 
 /**
@@ -124,8 +176,6 @@ export async function generateDocs(options) {
     "Doc troubles!",
   );
 }
-
-
 
 /**
  * Sass FileImporter that resolves bare package imports from node_modules
@@ -196,14 +246,13 @@ function createNodeModulesImporter() {
         const mapped = exports[subpath];
         if (!mapped) continue;
 
-        const target = typeof mapped === "string" ? mapped : mapped.default || mapped.import;
+        const target =
+          typeof mapped === "string" ? mapped : mapped.default || mapped.import;
         if (!target) continue;
 
         const resolved = tryResolve(resolve(cwd, dir, pkgName, target));
         if (resolved) return resolved;
-      } catch {
-        continue;
-      }
+      } catch {}
     }
 
     return null;
@@ -221,7 +270,11 @@ function createNodeModulesImporter() {
       }
 
       // Bare package import (e.g. @aurodesignsystem/webcorestylesheets/...)
-      if (!url.startsWith(".") && !url.startsWith("/") && !url.startsWith("file:")) {
+      if (
+        !url.startsWith(".") &&
+        !url.startsWith("/") &&
+        !url.startsWith("file:")
+      ) {
         const found = findInModuleDirs(url);
         if (found) return pathToFileURL(found);
       }

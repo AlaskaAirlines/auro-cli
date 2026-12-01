@@ -67,6 +67,7 @@ Runs the dev server for a component. Builds first, then serves.
 - `-w, --watch`: rebuild on change.
 - `-m, --module-paths [paths...]`: path(s) to a node_modules folder.
 - `--skip-docs`: skip doc generation (default: off).
+- `--skip-types`: skip generating the `.d.ts` files, so the package ships without them (default: off). `--skip-docs` also skips them.
 - `-r, --readme-template <url>`: URL to the README template.
 - `--wca-input [files...]`: source file(s) to analyze for API docs.
 - `--wca-output [files...]`: output file(s) for API docs.
@@ -78,6 +79,7 @@ Builds a component.
 - `-m, --module-paths [paths...]`: path(s) to a node_modules folder.
 - `-w, --watch`: rebuild on change.
 - `--skip-docs`: skip doc generation (default: off).
+- `--skip-types`: skip generating the `.d.ts` files, so the package ships without them (default: off). `--skip-docs` also skips them.
 - `-r, --readme-template <url>`: URL to the README template.
 - `--wca-input [files...]`: source file(s) to analyze for API docs.
 - `--wca-output [files...]`: output file(s) for API docs.
