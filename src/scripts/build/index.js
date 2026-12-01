@@ -2,14 +2,12 @@ import terser from "@rollup/plugin-terser";
 import { watch } from "rollup";
 import {
   buildCombinedBundle,
+  buildTypeDefinitions,
   cleanupDist,
   compileDemoScss,
   generateDocs,
 } from "./bundleHandlers.js";
-import {
-  getDemoConfig,
-  getMainBundleConfig,
-} from "./configUtils.js";
+import { getDemoConfig, getMainBundleConfig } from "./configUtils.js";
 import { startDevelopmentServer } from "./devServerUtils.js";
 import {
   handleWatcherEvents,
@@ -38,6 +36,10 @@ async function runProductionBuild(options) {
 
   // Build main and demo bundles
   await buildCombinedBundle(mainBundleConfig.config, demoConfig.configs);
+
+  // Emit the .d.ts files last: they're generated from the custom-elements.json
+  // the docs step wrote.
+  await buildTypeDefinitions(options);
 }
 
 /**

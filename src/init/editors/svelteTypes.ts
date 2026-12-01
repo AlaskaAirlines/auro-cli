@@ -310,16 +310,17 @@ function markerLabelsByClass(
 }
 
 /**
- * Wrap the tool's module-scoped `declare namespace svelteHTML` in `declare
+ * Wraps the tool's module-scoped `declare namespace svelteHTML` in `declare
  * global { … }` so it augments the global `svelteHTML` namespace the Svelte
- * language server reads — the same pattern auro-cli's own per-component
- * `addDtsExportsPlugin` already emits. Without this the augmentation is inert in
- * a module file and Svelte element completion never appears.
+ * language server reads. `auro build` uses the same pattern in each
+ * component's `dist/custom-element-jsx.d.ts`. Without the wrapper, the
+ * augmentation has no effect in a module file and Svelte element completion
+ * never appears.
  *
- * Throws if the expected block is absent (e.g. an upstream reflow of
- * `custom-element-svelte-integration`) rather than returning the string
- * unchanged — a silent no-op would ship the broken module-scoped form, so we
- * surface the drift as a loud, test-caught failure instead.
+ * @throws If the expected block is missing, such as after
+ *   `custom-element-svelte-integration` changes its output. Returning the
+ *   string unchanged would silently ship the broken module-scoped form, so the
+ *   drift fails loudly, where the tests catch it.
  */
 function globalizeSvelteNamespace(contents: string): string {
   if (!contents.includes(MODULE_SCOPED_SVELTE_NAMESPACE)) {

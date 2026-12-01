@@ -1,0 +1,779 @@
+/**
+ * The type declarations `auro build` writes to `dist/` from the Custom Elements
+ * Manifest ([typeDeclarations.ts](../src/scripts/build/typeDeclarations.ts)).
+ *
+ * Each test stages a fake component project in a temp folder, with the CLI's
+ * own `node_modules` linked in so `lit` resolves, and checks the generated files
+ * and that a consumer with `skipLibCheck: false` type-checks them cleanly.
+ */
+
+import assert from "node:assert/strict";
+import { access, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import {
+  componentTypePath,
+  publishedModules,
+  sourceStem,
+} from "../src/scripts/build/frameworkTypes.ts";
+import { emitTypeDeclarations } from "../src/scripts/build/typeDeclarations.ts";
+import { tempCwd } from "./support.ts";
+
+const CLI_NODE_MODULES = fileURLToPath(
+  new URL("../node_modules", import.meta.url),
+);
+
+/** `lit` and the packages its types import, linked from the CLI's install. */
+const LIT_PACKAGES = [
+  "lit",
+  "lit-html",
+  "lit-element",
+  "@lit/reactive-element",
+  "@lit-labs/ssr-dom-shim",
+];
+
+/** A manifest for one component, its `src/index.js`, and a WCA wrapper. */
+function thingManifest() {
+  return {
+    schemaVersion: "1.0.0",
+    modules: [
+      {
+        kind: "javascript-module",
+        path: "src/auro-thing.js",
+        declarations: [
+          {
+            kind: "class",
+            name: "AuroThing",
+            description: "A thing.",
+            customElement: true,
+            tagName: "auro-thing",
+            members: [
+              {
+                kind: "field",
+                name: "variant",
+                privacy: "public",
+                description: "The thing's look.",
+                type: { text: "'primary' | 'secondary'" },
+                attribute: "variant",
+              },
+              { kind: "field", name: "label", privacy: "public" },
+              {
+                kind: "field",
+                name: "secret",
+                privacy: "private",
+                type: { text: "string" },
+              },
+              // Declared by HTMLElement, so not redeclared.
+              { kind: "field", name: "hidden", type: { text: "boolean" } },
+              // Declared by LitElement, so not redeclared.
+              { kind: "method", name: "render" },
+              // References a type that doesn't exist, so it's typed as any.
+              {
+                kind: "field",
+                name: "config",
+                privacy: "public",
+                type: { text: "ThingConfig" },
+              },
+              {
+                kind: "field",
+                name: "onDark",
+                privacy: "public",
+                type: { text: "boolean" },
+                deprecated: 'Use `appearance="inverse"` instead.',
+              },
+              {
+                kind: "field",
+                name: "count",
+                readonly: true,
+                return: { type: { text: "number" } },
+              },
+              {
+                kind: "method",
+                name: "register",
+                static: true,
+                parameters: [
+                  {
+                    name: "name",
+                    optional: true,
+                    default: '"auro-thing"',
+                    type: { text: "string" },
+                  },
+                ],
+              },
+              {
+                kind: "method",
+                name: "reset",
+                parameters: [{ name: "{ silent }", type: { text: "object" } }],
+                return: { type: { text: "void" } },
+              },
+            ],
+            attributes: [
+              {
+                name: "variant",
+                fieldName: "variant",
+                type: { text: "'primary' | 'secondary'" },
+              },
+            ],
+          },
+        ],
+        exports: [
+          {
+            kind: "js",
+            name: "AuroThing",
+            declaration: { name: "AuroThing", module: "src/auro-thing.js" },
+          },
+        ],
+      },
+      {
+        kind: "javascript-module",
+        path: "src/index.js",
+        declarations: [],
+        exports: [
+          {
+            kind: "js",
+            name: "AuroThing",
+            declaration: { name: "AuroThing", module: "src/index.js" },
+          },
+          {
+            kind: "js",
+            name: "helper",
+            declaration: { name: "helper", module: "src/index.js" },
+          },
+        ],
+      },
+      {
+        kind: "javascript-module",
+        path: "scripts/wca/auro-thing.js",
+        declarations: [
+          {
+            kind: "class",
+            name: "AuroThingWCA",
+            customElement: true,
+            tagName: "auro-thing",
+            members: [],
+          },
+        ],
+        exports: [],
+      },
+    ],
+  };
+}
+
+async function stageProject(
+  cwd: string,
+  {
+    dependencies = { lit: "^3.0.0" } as Record<string, string>,
+    manifest = thingManifest() as unknown,
+  } = {},
+): Promise<void> {
+  await writeFile(
+    path.join(cwd, "package.json"),
+    JSON.stringify({ name: "@aurodesignsystem/auro-thing", dependencies }),
+  );
+  await writeFile(
+    path.join(cwd, "custom-elements.json"),
+    JSON.stringify(manifest),
+  );
+  for (const pkg of LIT_PACKAGES) {
+    const link = path.join(cwd, "node_modules", ...pkg.split("/"));
+    await mkdir(path.dirname(link), { recursive: true });
+    // A junction, not a "dir" symlink, so Windows doesn't need admin rights.
+    await symlink(
+      path.join(CLI_NODE_MODULES, ...pkg.split("/")),
+      link,
+      "junction",
+    );
+  }
+}
+
+/** Type-checks a consumer file the way a project with `skipLibCheck: false` would. */
+function consumerErrors(cwd: string, source: string): string[] {
+  const file = path.join(cwd, "consumer.ts");
+  ts.sys.writeFile(file, source);
+  const program = ts.createProgram([file], {
+    noEmit: true,
+    strict: true,
+    skipLibCheck: false,
+    types: [],
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    target: ts.ScriptTarget.ES2022,
+    lib: ["lib.es2022.d.ts", "lib.dom.d.ts"],
+  });
+  return ts
+    .getPreEmitDiagnostics(program)
+    .map((diagnostic) =>
+      ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
+    );
+}
+
+test("index.d.ts re-exports the component class and framework types, with no self re-export", async (t) => {
+  const cwd = await tempCwd(t);
+  await stageProject(cwd);
+
+  emitTypeDeclarations({ cwd });
+
+  const index = await readFile(path.join(cwd, "dist/index.d.ts"), "utf-8");
+  assert.equal(
+    index,
+    [
+      'export { AuroThing } from "./auro-thing.js";',
+      "export declare const helper: any;",
+      'export * from "./custom-element-jsx.js";',
+      "",
+    ].join("\n"),
+  );
+});
+
+test("the component class extends LitElement and declares its public API from the manifest", async (t) => {
+  const cwd = await tempCwd(t);
+  await stageProject(cwd);
+
+  const result = emitTypeDeclarations({ cwd });
+  const dts = await readFile(path.join(cwd, "dist/auro-thing.d.ts"), "utf-8");
+
+  assert.match(dts, /^import \{ LitElement \} from "lit";/);
+  assert.match(dts, /export declare class AuroThing extends LitElement \{/);
+  assert.match(
+    dts,
+    /\* The thing's look\.\n {3}\*\/\n {2}variant: 'primary' \| 'secondary';/,
+  );
+  assert.match(dts, /\n {2}label: any;/);
+  assert.match(
+    dts,
+    /@deprecated Use `appearance="inverse"` instead\.\n {3}\*\/\n {2}onDark: boolean;/,
+  );
+  assert.match(dts, /\n {2}readonly count: number;/);
+  assert.match(dts, /\n {2}static register\(name\?: string\): any;/);
+  assert.match(dts, /\n {2}reset\(arg0: object\): void;/);
+  assert.match(dts, /@customElement auro-thing/);
+
+  // Private members and members the base class already declares stay out.
+  assert.doesNotMatch(dts, /secret/);
+  assert.doesNotMatch(dts, /hidden/);
+  assert.doesNotMatch(dts, /render/);
+
+  // A manifest type that doesn't resolve is written as any and reported.
+  assert.match(dts, /\n {2}config: any;/);
+  assert.deepEqual(result.anyTypes, ["AuroThing.config: ThingConfig"]);
+});
+
+test("the framework types import the class from its declaration file and skip the WCA wrappers", async (t) => {
+  const cwd = await tempCwd(t);
+  await stageProject(cwd);
+
+  emitTypeDeclarations({ cwd });
+  const jsx = await readFile(
+    path.join(cwd, "dist/custom-element-jsx.d.ts"),
+    "utf-8",
+  );
+
+  assert.match(jsx, /import type \{ AuroThing \} from "\.\/auro-thing\.js";/);
+  assert.doesNotMatch(jsx, /scripts\/wca|AuroThingWCA/);
+  assert.doesNotMatch(jsx, /from "\.\/index\.js"/);
+  assert.match(jsx, /declare global \{\n {2}namespace svelteHTML \{/);
+});
+
+test("a consumer with skipLibCheck: false type-checks the package with no errors", async (t) => {
+  const cwd = await tempCwd(t);
+  await stageProject(cwd);
+
+  emitTypeDeclarations({ cwd });
+
+  const errors = consumerErrors(
+    cwd,
+    [
+      'import { AuroThing, type AuroThingProps, type CustomElements } from "./dist/index.js";',
+      "declare const thing: AuroThing;",
+      'thing.variant = "secondary";',
+      "const element: HTMLElement = thing;",
+      'const props: AuroThingProps = { variant: "primary" };',
+      'type Tag = CustomElements["auro-thing"];',
+      'AuroThing.register("my-thing");',
+      "export { element, props };",
+      "export type { Tag };",
+      "",
+    ].join("\n"),
+  );
+
+  assert.deepEqual(errors, []);
+});
+
+test("without a lit dependency the class extends HTMLElement", async (t) => {
+  const cwd = await tempCwd(t);
+  await stageProject(cwd, { dependencies: {} });
+
+  emitTypeDeclarations({ cwd });
+  const dts = await readFile(path.join(cwd, "dist/auro-thing.d.ts"), "utf-8");
+
+  assert.doesNotMatch(dts, /from "lit"/);
+  assert.match(dts, /export declare class AuroThing extends HTMLElement \{/);
+});
+
+test("writes nothing when there's no manifest", async (t) => {
+  const cwd = await tempCwd(t);
+  await mkdir(path.join(cwd, "src"), { recursive: true });
+
+  const result = emitTypeDeclarations({ cwd });
+  assert.deepEqual(result.files, []);
+  assert.equal(result.manifestFound, false);
+});
+
+test("componentTypePath maps a src module to its declaration file in dist", () => {
+  assert.equal(
+    componentTypePath("AuroAlert", "auro-alert", "src/auro-alert.js"),
+    "./auro-alert.js",
+  );
+  assert.equal(
+    componentTypePath("AuroTab", "auro-tab", "./src/tabs/auro-tab.js"),
+    "./tabs/auro-tab.js",
+  );
+});
+
+test("sourceStem rejects a module path that leaves src/ through ..", () => {
+  assert.equal(sourceStem("src/tabs/auro-tab.js"), "tabs/auro-tab");
+  assert.equal(sourceStem("src/../../target.js"), undefined);
+  assert.equal(sourceStem("src/tabs/../../target.js"), undefined);
+  assert.equal(sourceStem("./src/..\\target.js"), undefined);
+});
+
+test("a component whose module path leaves src/ isn't written outside dist", async (t) => {
+  const cwd = await tempCwd(t);
+  const manifest = thingManifest();
+  manifest.modules[0].path = "src/../../escaped.js";
+  await stageProject(cwd, { manifest });
+
+  const result = emitTypeDeclarations({ cwd });
+
+  for (const file of result.files) {
+    assert.ok(
+      file.startsWith(path.join(cwd, "dist") + path.sep),
+      `${file} is outside dist/`,
+    );
+  }
+  await assert.rejects(access(path.join(cwd, "..", "escaped.d.ts")), {
+    code: "ENOENT",
+  });
+});
+
+test("publishedModules keeps only src modules", () => {
+  const paths = (publishedModules(thingManifest()).modules ?? []).map(
+    (mod) => mod.path,
+  );
+  assert.deepEqual(paths, ["src/auro-thing.js", "src/index.js"]);
+});
+
+test("only reports manifest types from members the declarations include", async (t) => {
+  const cwd = await tempCwd(t);
+  const manifest = thingManifest();
+  const thing = manifest.modules[0].declarations[0];
+  thing.members.push(
+    // Private, so not written; its type doesn't matter.
+    {
+      kind: "field",
+      name: "_cache",
+      privacy: "private",
+      type: { text: "Missing" },
+    },
+    // A method's own `type` is its whole signature, which isn't written.
+    {
+      kind: "method",
+      name: "open",
+      type: { text: 'open(name?: string = "x") => void' },
+      return: { type: { text: "void" } },
+    },
+  );
+  await stageProject(cwd, { manifest });
+
+  const result = emitTypeDeclarations({ cwd });
+
+  assert.deepEqual(result.anyTypes, ["AuroThing.config: ThingConfig"]);
+});
+
+test("a manifest type that spans lines doesn't hide a later invalid type", async (t) => {
+  const cwd = await tempCwd(t);
+  const manifest = thingManifest();
+  const thing = manifest.modules[0].declarations[0];
+  thing.members.unshift(
+    {
+      kind: "field",
+      name: "shape",
+      privacy: "public",
+      type: { text: "{\n  width: number;\n  height: number;\n}" },
+    },
+    {
+      kind: "field",
+      name: "broken",
+      privacy: "public",
+      type: { text: "Missing" },
+    },
+  );
+  await stageProject(cwd, { manifest });
+
+  const result = emitTypeDeclarations({ cwd });
+  const dts = await readFile(path.join(cwd, "dist/auro-thing.d.ts"), "utf-8");
+
+  assert.match(dts, /\n {2}shape: \{\n {2}width: number;/);
+  assert.match(dts, /\n {2}broken: any;/);
+  assert.deepEqual(result.anyTypes.sort(), [
+    "AuroThing.broken: Missing",
+    "AuroThing.config: ThingConfig",
+  ]);
+});
+
+test("index.d.ts handles aliased exports, export *, and classes declared in src/index.js", async (t) => {
+  const cwd = await tempCwd(t);
+  const manifest = thingManifest();
+  manifest.modules.push({
+    kind: "javascript-module",
+    path: "src/more.js",
+    declarations: [
+      { kind: "class", name: "Other", members: [] },
+      { kind: "class", name: "Extra", members: [] },
+    ],
+    exports: [],
+  } as (typeof manifest.modules)[number]);
+  // What the analyzer writes for these forms of export in src/index.js.
+  manifest.modules[1] = {
+    kind: "javascript-module",
+    path: "src/index.js",
+    declarations: [
+      {
+        kind: "class",
+        name: "Local",
+        customElement: true,
+        tagName: "auro-local",
+        members: [],
+      },
+    ],
+    exports: [
+      {
+        kind: "js",
+        name: "Thing",
+        declaration: { name: "AuroThing", module: "src/index.js" },
+      },
+      {
+        kind: "js",
+        name: "*",
+        declaration: { name: "*", module: "src/more.js" },
+      },
+      {
+        kind: "js",
+        name: "Renamed",
+        declaration: { name: "Other", module: "./more.js" },
+      },
+      {
+        kind: "js",
+        name: "Local",
+        declaration: { name: "Local", module: "src/index.js" },
+      },
+    ],
+  } as (typeof manifest.modules)[number];
+  await stageProject(cwd, { manifest });
+
+  emitTypeDeclarations({ cwd });
+  const index = await readFile(path.join(cwd, "dist/index.d.ts"), "utf-8");
+
+  assert.match(index, /export declare class Local extends LitElement \{/);
+  assert.match(
+    index,
+    /export \{ AuroThing as Thing \} from "\.\/auro-thing\.js";/,
+  );
+  assert.match(index, /export \* from "\.\/more\.js";/);
+  assert.match(index, /export \{ Other as Renamed \} from "\.\/more\.js";/);
+  assert.doesNotMatch(index, /export \{ Local \}/);
+
+  const errors = consumerErrors(
+    cwd,
+    [
+      'import { Thing, Renamed, Other, Extra, Local } from "./dist/index.js";',
+      "declare const thing: Thing;",
+      'thing.variant = "primary";',
+      "export type All = [Renamed, Other, Extra, Local];",
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual(errors, []);
+});
+
+test("a member that fails the type check is left out and reported", async (t) => {
+  const cwd = await tempCwd(t);
+  const manifest = thingManifest();
+  const thing = manifest.modules[0].declarations[0];
+  thing.members.push({
+    kind: "field",
+    name: "constructor",
+    privacy: "public",
+    type: { text: "string" },
+  });
+  await stageProject(cwd, { manifest });
+
+  const result = emitTypeDeclarations({ cwd });
+  const dts = await readFile(path.join(cwd, "dist/auro-thing.d.ts"), "utf-8");
+
+  assert.doesNotMatch(dts, /constructor/);
+  assert.deepEqual(result.droppedMembers, ["auro-thing#AuroThing.constructor"]);
+});
+
+test("a member with several errors in one pass is left out instead of failing the build", async (t) => {
+  const cwd = await tempCwd(t);
+  const manifest = thingManifest();
+  const thing = manifest.modules[0].declarations[0];
+  thing.members.push(
+    // Duplicate parameter names: one error on each declaration.
+    {
+      kind: "method",
+      name: "pair",
+      parameters: [
+        { name: "a", type: { text: "string" } },
+        { name: "a", type: { text: "string" } },
+      ],
+    },
+    // A reserved word as a parameter name: several syntax errors.
+    {
+      kind: "method",
+      name: "toggle",
+      parameters: [{ name: "class", type: { text: "string" } }],
+    },
+  );
+  await stageProject(cwd, { manifest });
+
+  const result = emitTypeDeclarations({ cwd });
+  const dts = await readFile(path.join(cwd, "dist/auro-thing.d.ts"), "utf-8");
+
+  assert.doesNotMatch(dts, /pair|toggle/);
+  assert.deepEqual(result.droppedMembers.sort(), [
+    "auro-thing#AuroThing.pair",
+    "auro-thing#AuroThing.toggle",
+  ]);
+  assert.deepEqual(
+    consumerErrors(
+      cwd,
+      'import { AuroThing } from "./dist/index.js";\nexport type T = AuroThing;\n',
+    ),
+    [],
+  );
+});
+
+test("an error outside anything the manifest describes fails the build and removes the files", async (t) => {
+  const cwd = await tempCwd(t);
+  const manifest = thingManifest();
+  // Two classes with the same name in one module: the duplicate class name
+  // isn't in a type or member, so there's nothing to repair.
+  manifest.modules[0].declarations.push({
+    ...structuredClone(manifest.modules[0].declarations[0]),
+    tagName: "auro-thing-two",
+  });
+  await stageProject(cwd, { manifest });
+
+  assert.throws(
+    () => emitTypeDeclarations({ cwd }),
+    /The generated type declarations don't type-check:[\s\S]*Duplicate identifier 'AuroThing'/,
+  );
+  // The files that failed the check aren't left behind in dist/.
+  for (const file of ["auro-thing.d.ts", "index.d.ts"]) {
+    await assert.rejects(access(path.join(cwd, "dist", file)), {
+      code: "ENOENT",
+    });
+  }
+});
+
+test("the framework types import only the element classes from a component module", async (t) => {
+  const cwd = await tempCwd(t);
+  const manifest = thingManifest();
+  const mod = manifest.modules[0] as unknown as {
+    declarations: object[];
+    exports: object[];
+  };
+  mod.declarations.push(
+    { kind: "variable", name: "SIZES" },
+    { kind: "class", name: "ThingHelper", members: [] },
+  );
+  mod.exports.push(
+    {
+      kind: "js",
+      name: "SIZES",
+      declaration: { name: "SIZES", module: "src/auro-thing.js" },
+    },
+    {
+      kind: "js",
+      name: "ThingHelper",
+      declaration: { name: "ThingHelper", module: "src/auro-thing.js" },
+    },
+  );
+  await stageProject(cwd, { manifest });
+
+  emitTypeDeclarations({ cwd });
+  const jsx = await readFile(
+    path.join(cwd, "dist/custom-element-jsx.d.ts"),
+    "utf-8",
+  );
+
+  assert.match(jsx, /import type \{ AuroThing \} from "\.\/auro-thing\.js";/);
+  assert.doesNotMatch(jsx, /SIZES|ThingHelper/);
+});
+
+test("an event with a global detail type isn't imported from the component module", async (t) => {
+  const cwd = await tempCwd(t);
+  const manifest = thingManifest();
+  const thing = manifest.modules[0].declarations[0] as {
+    events?: { name: string; type?: { text: string } }[];
+  };
+  thing.events = [
+    { name: "auroThing-activated", type: { text: "CustomEvent<Element>" } },
+    { name: "auroThing-changed", type: { text: "CustomEvent<string>" } },
+  ];
+  await stageProject(cwd, { manifest });
+
+  emitTypeDeclarations({ cwd });
+  const jsx = await readFile(
+    path.join(cwd, "dist/custom-element-jsx.d.ts"),
+    "utf-8",
+  );
+
+  assert.match(jsx, /CustomEvent<globalThis\.Element>/);
+  assert.doesNotMatch(jsx, /import type \{[^}]*\bElement\b[^}]*\}/);
+  assert.deepEqual(
+    consumerErrors(
+      cwd,
+      'import type { CustomElements } from "./dist/index.js";\nexport type Tag = CustomElements["auro-thing"];\n',
+    ),
+    [],
+  );
+});
+
+test("a type written as any doesn't import its references, and no reference is imported from a src or global: path", async (t) => {
+  const cwd = await tempCwd(t);
+  const manifest = thingManifest();
+  const thing = manifest.modules[0].declarations[0] as unknown as {
+    members: object[];
+    attributes: object[];
+  };
+  const variant = {
+    text: "ButtonVariant",
+    references: [{ name: "ButtonVariant", module: "src/types.js" }],
+  };
+  thing.members.push(
+    {
+      kind: "field",
+      name: "kind",
+      privacy: "public",
+      attribute: "kind",
+      type: structuredClone(variant),
+    },
+    {
+      kind: "field",
+      name: "anchor",
+      privacy: "public",
+      type: {
+        text: "HTMLElement",
+        references: [{ name: "HTMLElement", package: "global:" }],
+      },
+    },
+  );
+  thing.attributes.push({
+    name: "kind",
+    fieldName: "kind",
+    type: structuredClone(variant),
+  });
+  await stageProject(cwd, { manifest });
+
+  const result = emitTypeDeclarations({ cwd });
+  const jsx = await readFile(
+    path.join(cwd, "dist/custom-element-jsx.d.ts"),
+    "utf-8",
+  );
+
+  assert.doesNotMatch(jsx, /src\/types\.js|global:/);
+  assert.ok(result.anyTypes.includes("AuroThing.kind: ButtonVariant"));
+  assert.deepEqual(
+    consumerErrors(
+      cwd,
+      'import type { CustomElements } from "./dist/index.js";\nexport type Tag = CustomElements["auro-thing"];\n',
+    ),
+    [],
+  );
+});
+
+test("framework types that don't type-check are left out instead of failing the build", async (t) => {
+  const cwd = await tempCwd(t);
+  const manifest = thingManifest();
+  // A second module declaring an element with the same class name: the
+  // framework types import AuroThing from both.
+  manifest.modules.push({
+    kind: "javascript-module",
+    path: "src/auro-thing-two.js",
+    declarations: [
+      {
+        ...structuredClone(manifest.modules[0].declarations[0]),
+        tagName: "auro-thing-two",
+      },
+    ],
+    exports: [
+      {
+        kind: "js",
+        name: "AuroThing",
+        declaration: { name: "AuroThing", module: "src/auro-thing-two.js" },
+      },
+    ],
+  });
+  await stageProject(cwd, { manifest });
+
+  const result = emitTypeDeclarations({ cwd });
+  const index = await readFile(path.join(cwd, "dist/index.d.ts"), "utf-8");
+
+  assert.match(
+    result.frameworkTypesError ?? "",
+    /Duplicate identifier 'AuroThing'/,
+  );
+  assert.equal(
+    result.files.some((file) => file.endsWith("custom-element-jsx.d.ts")),
+    false,
+  );
+  await assert.rejects(
+    readFile(path.join(cwd, "dist/custom-element-jsx.d.ts"), "utf-8"),
+    { code: "ENOENT" },
+  );
+  assert.doesNotMatch(index, /custom-element-jsx/);
+  assert.deepEqual(
+    consumerErrors(
+      cwd,
+      'import { AuroThing } from "./dist/index.js";\nexport type T = AuroThing;\n',
+    ),
+    [],
+  );
+});
+
+test("a parameter with a default before a required one is written as required, accepting undefined", async (t) => {
+  const cwd = await tempCwd(t);
+  const manifest = thingManifest();
+  manifest.modules[0].declarations[0].members.push({
+    kind: "method",
+    name: "setRange",
+    parameters: [
+      { name: "start", default: "0", type: { text: "number" } },
+      { name: "end", type: { text: "number" } },
+      { name: "step", optional: true, type: { text: "number" } },
+    ],
+    return: { type: { text: "void" } },
+  });
+  await stageProject(cwd, { manifest });
+
+  const result = emitTypeDeclarations({ cwd });
+  const dts = await readFile(path.join(cwd, "dist/auro-thing.d.ts"), "utf-8");
+
+  assert.match(
+    dts,
+    /setRange\(start: \(number\) \| undefined, end: number, step\?: number\): void;/,
+  );
+  assert.deepEqual(result.droppedMembers, []);
+  assert.deepEqual(
+    consumerErrors(
+      cwd,
+      'import { AuroThing } from "./dist/index.js";\ndeclare const thing: AuroThing;\nthing.setRange(undefined, 5);\n',
+    ),
+    [],
+  );
+});
