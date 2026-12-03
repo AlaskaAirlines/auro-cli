@@ -68,6 +68,7 @@ import {
 import { applyReset, planReset, type ResetPlan } from "#init/reset.js";
 import { type ResolvedComponent, resolveInstalled } from "#init/resolver.js";
 import { renderWarningBanner } from "#utils/banner.js";
+import type { InstalledWithoutManifest } from "#utils/detectInstalled.js";
 import { checkOutdated, renderOutdatedBanner } from "#utils/outdated.js";
 
 /** Options accepted by the `init` action. */
@@ -426,6 +427,29 @@ async function reportOutdated(components: ResolvedComponent[]): Promise<void> {
 }
 
 /**
+ * Warn (yellow banner, stderr) about Auro packages installed at a version that
+ * ships no `custom-elements.json` — typically a release predating CEM publishing.
+ * They are never grounded, so without this they would be silently skipped.
+ * Offline: the installed versions come from the local detection pass. No-op when
+ * there are none.
+ */
+function reportWithoutManifest(packages: InstalledWithoutManifest[]): void {
+  if (packages.length === 0) {
+    return;
+  }
+  console.error(
+    renderWarningBanner(
+      `⚠  ${packages.length} installed Auro package(s) ship no custom-elements.json and can't be grounded`,
+      packages.map(
+        ({ pkg, version }) =>
+          `${version ? `${pkg}@${version}` : pkg} can't be grounded until it's updated to a release that ships a custom-elements.json.`,
+      ),
+      "yellow",
+    ),
+  );
+}
+
+/**
  * Generate and write the grounding files for the installed Auro components. See
  * the module header for the detect → plan → generate → write pipeline. Exits
  * non-zero on a malformed config, an unresolvable prefix in a non-interactive
@@ -444,17 +468,21 @@ export async function runInit(options: InitOptions): Promise<void> {
   }
 
   const spinner = ora("Detecting installed Auro components...").start();
-  const { components, duplicates } = await resolveInstalled();
+  const { components, duplicates, withoutManifest } = await resolveInstalled();
 
   if (components.length === 0) {
     spinner.warn(
-      "No installed Auro components found; nothing to ground. Install an Auro component package and re-run `auro init`.",
+      withoutManifest.length > 0
+        ? "No installed Auro components can be grounded; nothing to ground. Update the packages listed below and re-run `auro init`."
+        : "No installed Auro components found; nothing to ground. Install an Auro component package and re-run `auro init`.",
     );
+    reportWithoutManifest(withoutManifest);
     return;
   }
   spinner.succeed(
     `Detected ${components.length} installed component(s) to ground.`,
   );
+  reportWithoutManifest(withoutManifest);
 
   // Before grounding, offer to migrate any legacy standalone form package onto
   // auro-formkit. When a migration is applied, stop: the project must be
