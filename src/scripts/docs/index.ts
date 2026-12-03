@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import ora from "ora";
 import { shell } from "#utils/shell.js";
 import Docs from "./docs-generator.ts";
@@ -8,18 +10,43 @@ import { buildDemoBundle, compileDemoScss } from "../build/bundleHandlers.js";
 import { runDefaultDocsBuild } from "../build/defaultDocsBuild.js";
 import { startDevelopmentServer } from "../build/devServerUtils.js";
 
-export async function cem() {
+/** Reads a file's modification time, or `undefined` when it doesn't exist. */
+function modifiedAt(filePath: string): number | undefined {
+  return fs.existsSync(filePath) ? fs.statSync(filePath).mtimeMs : undefined;
+}
+
+/**
+ * Generates `custom-elements.json` with the Custom Elements Manifest analyzer.
+ * When the analyzer reports an error but still writes the manifest, such as
+ * when a plugin fails, it warns and continues.
+ *
+ * @param options - The options.
+ * @param options.manifestPath - The manifest the analyzer writes. Defaults to `custom-elements.json` in the current folder.
+ * @param options.run - The function that runs the analyzer command, for tests. Defaults to `shell`.
+ * @throws If the analyzer fails without writing a new manifest. Docs and type definitions read the manifest, so going on would generate them from an old one.
+ */
+export async function cem({
+  manifestPath = path.resolve("custom-elements.json"),
+  run = shell,
+}: { manifestPath?: string; run?: (command: string) => Promise<unknown> } = {}) {
   const cemSpinner = ora("Generating Custom Elements Manifest...").start();
+  const before = modifiedAt(manifestPath);
 
   try {
     // The shell function returns a promise that resolves when the command completes
-    await shell(
+    await run(
       `npx --package=@custom-elements-manifest/analyzer -y -- cem analyze --config '${configPath("custom-elements-manifest.config.mjs")}'`,
     );
     cemSpinner.succeed("Custom Elements Manifest generated successfully!");
   } catch (error) {
-    // Check if the error is just the plugin issue but the manifest was still created
     const errorMessage = error instanceof Error ? error.message : String(error);
+    const after = modifiedAt(manifestPath);
+    if (after === undefined || after === before) {
+      cemSpinner.fail(
+        `CEM analyzer failed without writing a new custom-elements.json: ${errorMessage}`,
+      );
+      throw error;
+    }
     cemSpinner.warn('CEM analyzer completed with warnings: ' + errorMessage);
   }
 }

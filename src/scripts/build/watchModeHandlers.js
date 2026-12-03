@@ -2,8 +2,12 @@ import path from "node:path";
 import ora from "ora";
 import { rollup } from "rollup";
 import { analyzeComponents } from "#scripts/analyze.js";
-import { registerWatcher, installShutdownHandler } from "#utils/shutdown.js";
-import { compileDemoScss, generateDocs } from "./bundleHandlers.js";
+import { installShutdownHandler, registerWatcher } from "#utils/shutdown.js";
+import {
+  buildTypeDefinitions,
+  compileDemoScss,
+  generateDocs,
+} from "./bundleHandlers.js";
 
 // Track if any build is in progress to prevent overlapping operations
 let buildInProgress = false;
@@ -78,14 +82,15 @@ async function runBuildTask(taskName, taskFn) {
 }
 
 /**
- * Handles the watcher events.
- * @param {object} watcher - Rollup watcher object.
- * @param {object} options - Build options.
- * @param {Function} [onInitialBuildComplete] - Callback to run after initial build completes.
- * @param {object} [steps] - Overrides for the post-bundle steps (used by tests).
- * @param {Function} [steps.analyze] - Analyzes components (default: analyzeComponents).
- * @param {Function} [steps.docs] - Generates docs (default: generateDocs).
- * @param {Function} [steps.scss] - Compiles demo SCSS (default: compileDemoScss).
+ * Runs the post-bundle steps after each rebuild that a source change triggers: analyzes the components and writes the `.d.ts` files, then regenerates the docs and compiles the demo SCSS. With `skipDocs`, skips the analysis, types, and docs.
+ * @param {object} watcher - The Rollup watcher.
+ * @param {object} options - The build options.
+ * @param {Function} [onInitialBuildComplete] - A callback that runs once, after the analysis, docs, and SCSS steps first all complete.
+ * @param {object} [steps] - The post-bundle steps to use instead of the defaults, for tests.
+ * @param {Function} [steps.analyze] - The function that analyzes the components. Defaults to `analyzeComponents`.
+ * @param {Function} [steps.types] - The function that writes the `.d.ts` files from the manifest. Defaults to `buildTypeDefinitions`.
+ * @param {Function} [steps.docs] - The function that generates the docs. Defaults to `generateDocs`.
+ * @param {Function} [steps.scss] - The function that compiles the demo SCSS. Defaults to `compileDemoScss`.
  */
 export async function handleWatcherEvents(
   watcher,
@@ -93,6 +98,7 @@ export async function handleWatcherEvents(
   onInitialBuildComplete,
   {
     analyze: runAnalyze = analyzeComponents,
+    types: runTypes = buildTypeDefinitions,
     docs: runDocs = generateDocs,
     scss: runScss = compileDemoScss,
   } = {},
@@ -100,7 +106,7 @@ export async function handleWatcherEvents(
   // Track if this is the first build
   let isInitialBuild = true;
   // biome-ignore lint/style/useConst: This is an object that is mutated.
-  let buildTasksResults = {analyze: false, docs: false, scss: false };
+  let buildTasksResults = { analyze: false, docs: false, scss: false };
   let scheduledTasksTimer = null;
   let bundleSpinner;
 
@@ -126,12 +132,21 @@ export async function handleWatcherEvents(
       try {
         await runAnalyze(sourceFiles, outFile);
         analyzeSpinner.succeed("Component analysis complete! API generated.");
-        return true;
       } catch (error) {
         analyzeSpinner.fail("Analysis hiccup! Something went wrong.");
         console.error("Component analysis error:", error);
         return false;
       }
+
+      // The .d.ts files are generated from the manifest analysis just wrote.
+      // A failure is reported but mustn't hold back the dev server; the types
+      // regenerate on the next rebuild.
+      try {
+        await runTypes(options);
+      } catch (error) {
+        console.error("Type definitions error:", error);
+      }
+      return true;
     },
 
     // Function to rebuild documentation
@@ -213,7 +228,10 @@ export async function handleWatcherEvents(
           buildTasksResults.docs = await runBuildTask("docs", buildTasks.docs);
 
           setTimeout(async () => {
-            buildTasksResults.scss = await runBuildTask("scss", buildTasks.scss);
+            buildTasksResults.scss = await runBuildTask(
+              "scss",
+              buildTasks.scss,
+            );
             checkInitialBuildComplete();
           }, 500);
         }, 1000);

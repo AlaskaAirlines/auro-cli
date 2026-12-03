@@ -10,10 +10,13 @@
  *
  * Genuinely-`.js` sources (e.g. `#utils/auroSplash.js`) resolve on the first
  * attempt and never reach the fallback, so they're unaffected.
+ *
+ * It's synchronous because `register.mjs` installs it with `registerHooks`,
+ * which runs hooks on the main thread.
  */
-export async function resolve(specifier, context, nextResolve) {
+export function resolve(specifier, context, nextResolve) {
   try {
-    return await nextResolve(specifier, context);
+    return nextResolve(specifier, context);
   } catch (error) {
     if (
       specifier.endsWith(".js") &&
