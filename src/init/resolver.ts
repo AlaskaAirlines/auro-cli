@@ -9,8 +9,9 @@
 
 import type { CemDeclaration, Manifest } from "#utils/cem.js";
 import {
-  detectInstalled,
+  detectInstallation,
   type InstalledComponent,
+  type InstalledWithoutManifest,
 } from "#utils/detectInstalled.js";
 
 /** One installed Auro custom element, normalised for grounding-file generation. */
@@ -81,7 +82,7 @@ export function registeredElements(manifest: Manifest): CemDeclaration[] {
  * Normalise the installed packages into a flat component list, deriving each
  * component's import specifier and flagging any tag registered by more than one
  * package. Pure and side-effect-free — the network/fs work is done upstream by
- * {@link detectInstalled} — so it can be unit-tested against synthetic manifests.
+ * {@link detectInstallation} — so it can be unit-tested against synthetic manifests.
  *
  * A package is treated as multi-component ("monorepo") when its manifest registers
  * more than one element; each of those components imports via its subpath export
@@ -154,14 +155,15 @@ export function resolveComponents(
 
 /**
  * Detect the installed Auro packages in the current project and normalise them
- * into a {@link ResolveResult}. Delegates detection to {@link detectInstalled}
- * (local-only, version-pinned) and normalisation to {@link resolveComponents}.
- * Pass an explicit package set to scope the scan; defaults to the curated
- * candidate list.
+ * into a {@link ResolveResult}, plus the packages installed at a version that
+ * ships no manifest (reported, never grounded). Delegates detection to
+ * {@link detectInstallation} (local-only, version-pinned) and normalisation to
+ * {@link resolveComponents}. Pass an explicit package set to scope the scan;
+ * defaults to the curated candidate list.
  */
 export async function resolveInstalled(
   packages?: readonly string[],
-): Promise<ResolveResult> {
-  const installed = await detectInstalled(packages);
-  return resolveComponents(installed);
+): Promise<ResolveResult & { withoutManifest: InstalledWithoutManifest[] }> {
+  const { installed, withoutManifest } = await detectInstallation(packages);
+  return { ...resolveComponents(installed), withoutManifest };
 }

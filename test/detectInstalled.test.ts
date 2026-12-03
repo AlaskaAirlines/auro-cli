@@ -3,8 +3,10 @@ import process from "node:process";
 import { test } from "node:test";
 import type { Manifest } from "../src/utils/cem.ts";
 import {
+  detectInstallation,
   detectInstalled,
   installedFromOutcomes,
+  withoutManifestFromOutcomes,
 } from "../src/utils/detectInstalled.ts";
 import type { ManifestFetchResult } from "../src/utils/fetchManifest.ts";
 import { elementManifest, installLocalPackage, tempCwd } from "./support.ts";
@@ -124,4 +126,71 @@ test("detectInstalled excludes a package installed without a manifest", async (t
   const installed = await detectInstalled([ICON]);
 
   assert.deepEqual(installed, [], "no manifest → nothing to ground against");
+});
+
+test("detectInstallation classifies CEM, pre-CEM and not-installed packages offline", async (t) => {
+  const cwd = await tempCwd(t);
+  // CEM present.
+  await installLocalPackage(
+    cwd,
+    BUTTON,
+    "12.3.0",
+    elementManifest("auro-button"),
+  );
+  // Installed at a release that predates CEM publishing.
+  await installLocalPackage(cwd, ICON, "6.1.0", null, { omitManifest: true });
+  // ACCORDION: not installed at all.
+  t.mock.method(process, "cwd", () => cwd);
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("detectInstallation must not touch the network");
+  });
+
+  const { installed, withoutManifest } = await detectInstallation([
+    BUTTON,
+    ICON,
+    ACCORDION,
+  ]);
+
+  assert.equal(fetchMock.mock.callCount(), 0, "local reads only");
+  assert.deepEqual(
+    installed.map((c) => [c.pkg, c.version]),
+    [[BUTTON, "12.3.0"]],
+    "only the CEM-shipping package is groundable",
+  );
+  assert.deepEqual(
+    withoutManifest,
+    [{ pkg: ICON, version: "6.1.0" }],
+    "the pre-CEM package is reported with its installed version; the missing one is omitted",
+  );
+});
+
+test("withoutManifestFromOutcomes keeps only installed-without-manifest misses", () => {
+  const outcomes: ManifestFetchResult[] = [
+    {
+      target: BUTTON,
+      manifest: manifest("auro-button"),
+      source: "local",
+      version: "12.3.0",
+    },
+    {
+      target: ICON,
+      manifest: null,
+      reason: "installed locally but ships no custom-elements.json",
+      installedWithoutManifest: "6.1.0",
+    },
+    {
+      target: ACCORDION,
+      manifest: null,
+      reason: "not installed locally and network fetching is disabled",
+    },
+  ];
+
+  assert.deepEqual(withoutManifestFromOutcomes(outcomes), [
+    { pkg: ICON, version: "6.1.0" },
+  ]);
+  assert.deepEqual(
+    installedFromOutcomes(outcomes).map((c) => c.pkg),
+    [BUTTON],
+    "installedFromOutcomes is unchanged by the new field",
+  );
 });
