@@ -9,8 +9,9 @@
 
 import type { CemDeclaration, Manifest } from "#utils/cem.js";
 import {
-  detectInstalled,
+  detectInstallation,
   type InstalledComponent,
+  type InstalledWithoutManifest,
 } from "#utils/detectInstalled.js";
 import type { PackageEntryPoint } from "#utils/packageEntryPoints.js";
 
@@ -187,7 +188,7 @@ function specifierFor(pkg: string, subpath: string): string {
 /**
  * Normalises the installed packages into a flat component list, deriving each
  * component's import specifier and flagging any tag registered by more than one
- * package. It's pure and has no side effects, since {@link detectInstalled}
+ * package. It's pure and has no side effects, since {@link detectInstallation}
  * does the network and file system work upstream, so it can be unit-tested
  * against synthetic manifests.
  *
@@ -308,14 +309,15 @@ export function resolveComponents(
 
 /**
  * Detect the installed Auro packages in the current project and normalise them
- * into a {@link ResolveResult}. Delegates detection to {@link detectInstalled}
- * (local-only, version-pinned) and normalisation to {@link resolveComponents}.
- * Pass an explicit package set to scope the scan; defaults to the curated
- * candidate list.
+ * into a {@link ResolveResult}, plus the packages installed at a version that
+ * ships no manifest (reported, never grounded). Delegates detection to
+ * {@link detectInstallation} (local-only, version-pinned) and normalisation to
+ * {@link resolveComponents}. Pass an explicit package set to scope the scan;
+ * defaults to the curated candidate list.
  */
 export async function resolveInstalled(
   packages?: readonly string[],
-): Promise<ResolveResult> {
-  const installed = await detectInstalled(packages);
-  return resolveComponents(installed);
+): Promise<ResolveResult & { withoutManifest: InstalledWithoutManifest[] }> {
+  const { installed, withoutManifest } = await detectInstallation(packages);
+  return { ...resolveComponents(installed), withoutManifest };
 }
