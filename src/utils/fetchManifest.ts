@@ -23,6 +23,14 @@ export interface ManifestFetchResult {
   source?: "local" | "unpkg";
   /** Resolved package version. Currently only known for local reads. */
   version?: string;
+  /**
+   * Set on an offline (`allowNetwork: false`) miss when the package *is*
+   * installed in local `node_modules` but ships no custom-elements.json there —
+   * e.g. a release that predates CEM publishing. Holds the installed version from
+   * its `package.json` (`""` when it declares none), so callers can tell
+   * "installed without a CEM" apart from "not installed".
+   */
+  installedWithoutManifest?: string;
   /** Human-readable reason the manifest was unavailable. */
   reason?: string;
   /** True when the failure was transient (network/5xx/parse), not a genuine 404. */
@@ -67,23 +75,30 @@ function isInside(parent: string, child: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
+/** What a local `node_modules` read found for a package. */
+type LocalRead =
+  /** Not installed (or its package.json is unreadable). */
+  | { kind: "missing" }
+  /** Installed, but ships no readable manifest. */
+  | { kind: "no-manifest"; version?: string }
+  /** Installed with a parsed manifest. */
+  | { kind: "manifest"; result: ManifestFetchResult };
+
 /**
  * Attempt to read an installed package's manifest from the current directory's
- * `node_modules`. Returns null when the package isn't installed, or is installed
- * but ships no manifest (so the caller can fall back to unpkg). The manifest
- * path honors the package's `customElements` field, defaulting to
- * `custom-elements.json`.
+ * `node_modules`, distinguishing a package that isn't installed from one that is
+ * installed but ships no manifest (so the caller can fall back to unpkg, or
+ * report the installed-but-ungroundable version). The manifest path honors the
+ * package's `customElements` field, defaulting to `custom-elements.json`.
  */
-async function readLocalManifest(
-  pkg: string,
-): Promise<ManifestFetchResult | null> {
+async function readLocalManifest(pkg: string): Promise<LocalRead> {
   const modulesRoot = path.join(process.cwd(), "node_modules");
   const pkgDir = path.join(modulesRoot, ...pkg.split("/"));
   // Defense-in-depth: package names come from the curated static list or the
   // user's own CLI argument (never untrusted network data), but a name with a
   // `..` segment could still resolve outside node_modules — refuse it.
   if (!isInside(modulesRoot, pkgDir)) {
-    return null;
+    return { kind: "missing" };
   }
 
   let version: string | undefined;
@@ -106,17 +121,21 @@ async function readLocalManifest(
     }
   } catch {
     // Not installed (or unreadable package.json) — no local copy.
-    return null;
+    return { kind: "missing" };
   }
 
   try {
     const manifest = JSON.parse(
       await readFile(path.join(pkgDir, manifestRelPath), "utf-8"),
     );
-    return { target: pkg, manifest, source: "local", version };
+    return {
+      kind: "manifest",
+      result: { target: pkg, manifest, source: "local", version },
+    };
   } catch {
-    // Installed but ships no manifest — let the caller fall back to unpkg.
-    return null;
+    // Installed but ships no manifest (e.g. a release that predates CEM
+    // publishing) — let the caller fall back to unpkg or report it.
+    return { kind: "no-manifest", version };
   }
 }
 
@@ -139,8 +158,19 @@ export async function fetchManifest(
   // Local-first only when no explicit version/tag was requested.
   if (preferLocal && !ref) {
     const local = await readLocalManifest(target);
-    if (local) {
-      return { ...local, target };
+    if (local.kind === "manifest") {
+      return { ...local.result, target };
+    }
+    // Offline, an installed package without a manifest can't be resolved — say
+    // so (with its installed version) rather than reporting it as not installed.
+    if (local.kind === "no-manifest" && !allowNetwork) {
+      return {
+        target,
+        manifest: null,
+        reason:
+          "installed locally but ships no custom-elements.json, and network fetching is disabled",
+        installedWithoutManifest: local.version ?? "",
+      };
     }
   }
 
