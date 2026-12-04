@@ -166,11 +166,11 @@ type BaseProps<T extends HTMLElement> = {
   /** Contains a space-separated list of the part names of the element. Part names allows CSS to select and style specific elements in a shadow tree via the ::part pseudo-element. */
   part?: string;
   /** Use the ref attribute with a variable to assign a DOM element to the variable once the element is rendered. */
-  ref?: T | ((e: T) => void);
+  ref?: T | ((e: T) => void) | { current: T | null } | { current: HTMLElement | null } | null;
   /** Adds a reference for a custom element slot */
   slot?: string;
   /** Prop for setting inline styles */
-  style?: Record<string, string | number>;
+  style?: string | Record<string, any>;
   /** Overrides the default Tab button behavior. Avoid using values other than -1 and 0. */
   tabIndex?: number;
   /** Specifies the tooltip text for the element. */
@@ -178,12 +178,52 @@ type BaseProps<T extends HTMLElement> = {
   /** Passing 'no' excludes the element content from being translated. */
   translate?: "yes" | "no";
   /** The popover global attribute is used to designate an element as a popover element. */
-  popover?: "auto" | "hint" | "manual";
+  popover?: "" | "auto" | "hint" | "manual";
   /** Turns an element element into a popover control button; takes the ID of the popover element to control as its value. */
-  popovertarget?: "top" | "bottom" | "left" | "right" | "auto";
+  popovertarget?: string;
   /** Specifies the action to be performed on a popover element being controlled by a control element. */
   popovertargetaction?: "show" | "hide" | "toggle";
 
+  /** Keyboard shortcut hint for activating or focusing the element. */
+  accessKey?: string;
+  /** Keyboard shortcut hint for activating or focusing the element. */
+  accesskey?: string;
+  /** Focuses the element when it is rendered. */
+  autoFocus?: boolean;
+  /** Focuses the element when it is rendered. */
+  autofocus?: boolean;
+  /** Whether the element's content is editable by the user. */
+  contentEditable?: boolean | "true" | "false" | "inherit" | "plaintext-only";
+  /** Whether the element's content is editable by the user. */
+  contenteditable?: boolean | "true" | "false" | "inherit" | "plaintext-only";
+  /** Whether the element can be dragged with the HTML Drag and Drop API. */
+  draggable?: boolean | "true" | "false";
+  /** Label hint for the enter key on virtual keyboards. */
+  enterKeyHint?: "enter" | "done" | "go" | "next" | "previous" | "search" | "send";
+  /** Label hint for the enter key on virtual keyboards. */
+  enterkeyhint?: "enter" | "done" | "go" | "next" | "previous" | "search" | "send";
+  /** Makes the element and its subtree non-interactive and hidden from assistive technologies. */
+  inert?: boolean | "";
+  /** Hint for which virtual keyboard to display. */
+  inputMode?: "none" | "text" | "tel" | "url" | "email" | "numeric" | "decimal" | "search";
+  /** Hint for which virtual keyboard to display. */
+  inputmode?: "none" | "text" | "tel" | "url" | "email" | "numeric" | "decimal" | "search";
+  /** Name of a customized built-in element to use. */
+  is?: string;
+  /** Cryptographic nonce used by Content Security Policy. */
+  nonce?: string;
+  /** Turns the element into a popover control button; takes the ID of the popover element to control. */
+  popoverTarget?: string;
+  /** The action to perform on the popover element controlled by this element. */
+  popoverTargetAction?: "show" | "hide" | "toggle";
+  /** Whether the element's content is checked for spelling errors. */
+  spellCheck?: boolean | "true" | "false";
+  /** Whether the element's content is checked for spelling errors. */
+  spellcheck?: boolean | "true" | "false";
+  /** Suppresses React's hydration mismatch warning for this element. */
+  suppressHydrationWarning?: boolean;
+  /** Sets the element's light-DOM HTML (React). The value is not sanitized. */
+  dangerouslySetInnerHTML?: { __html: string | object };
 } ;
 
 type BaseEvents = {
@@ -392,7 +432,7 @@ export type AuroInputSolidJsProps = {
  * - `loader`: The loading indicator.
  * - `text`: The button label text.
   */
-    "myapp-button": Partial<AuroButtonProps & BaseProps<AuroButton> & BaseEvents>;
+    "myapp-button": Partial<Omit<AuroButtonProps, keyof BaseProps<AuroButton>> & BaseProps<AuroButton> & BaseEvents>;
 
 
   /**
@@ -410,7 +450,7 @@ export type AuroInputSolidJsProps = {
  * 
  * - `label`: The field label.
   */
-    "legacy-input": Partial<AuroInputProps & BaseProps<AuroInput> & BaseEvents>;
+    "legacy-input": Partial<Omit<AuroInputProps, keyof BaseProps<AuroInput>> & BaseProps<AuroInput> & BaseEvents>;
   }
 
   export type CustomElementsSolidJs = {
@@ -449,7 +489,7 @@ export type AuroInputSolidJsProps = {
  * - `loader`: The loading indicator.
  * - `text`: The button label text.
   */
-    "myapp-button": Partial<AuroButtonProps & AuroButtonSolidJsProps & BaseProps<AuroButton> & BaseEvents>;
+    "myapp-button": Partial<Omit<AuroButtonProps & AuroButtonSolidJsProps, keyof BaseProps<AuroButton>> & BaseProps<AuroButton> & BaseEvents>;
 
 
   /**
@@ -467,7 +507,7 @@ export type AuroInputSolidJsProps = {
  * 
  * - `label`: The field label.
   */
-    "legacy-input": Partial<AuroInputProps & AuroInputSolidJsProps & BaseProps<AuroInput> & BaseEvents>;
+    "legacy-input": Partial<Omit<AuroInputProps & AuroInputSolidJsProps, keyof BaseProps<AuroInput>> & BaseProps<AuroInput> & BaseEvents>;
   }
 
 export type CustomCssProperties = {
