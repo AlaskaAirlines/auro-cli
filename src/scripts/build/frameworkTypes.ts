@@ -1,4 +1,5 @@
 import { generateJsxTypes } from "@wc-toolkit/jsx-types";
+import { adaptJsxBaseProps } from "#init/editors/manifest.js";
 
 /**
  * A type in the Custom Elements Manifest, such as a field's or an event's type.
@@ -78,9 +79,7 @@ const SOURCE_DIR = "src/";
 export function sourceStem(modulePath: string): string | undefined {
   const normalized = modulePath.replace(/^\.?\//, "");
   if (!normalized.startsWith(SOURCE_DIR)) return undefined;
-  const stem = normalized
-    .slice(SOURCE_DIR.length)
-    .replace(/\.[cm]?[jt]s$/, "");
+  const stem = normalized.slice(SOURCE_DIR.length).replace(/\.[cm]?[jt]s$/, "");
   // A `..` segment would put the declaration file outside `dist/`.
   if (stem.split(/[\\/]/).includes("..")) return undefined;
   return stem;
@@ -252,5 +251,10 @@ export function buildFrameworkTypes(manifest: CemManifest): string | undefined {
     },
   );
 
-  return jsxTypes ? `${jsxTypes}${SVELTE_AUGMENTATION}` : undefined;
+  // Correct the tool's mistyped globals (`ref`, `style`, `popover*`), add the
+  // ones it omits, and let globals win name collisions, as `auro init --jsx`
+  // does.
+  return jsxTypes
+    ? `${adaptJsxBaseProps(jsxTypes)}${SVELTE_AUGMENTATION}`
+    : undefined;
 }

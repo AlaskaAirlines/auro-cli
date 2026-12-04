@@ -467,3 +467,243 @@ export function injectGlobalAttributes(
   const block = `${svelteGlobals ? SVELTE_GLOBAL_MEMBERS : ""}${GLOBAL_ARIA_ATTRS}`;
   return contents.replace(BASE_PROPS_OPEN, `$1${block}`);
 }
+
+/**
+ * In-place corrections to members of the JSX tool's hardcoded `BaseProps`
+ * (`GLOBAL_PROPS` in `@wc-toolkit/jsx-types`) whose types reject valid values.
+ * Each `from` is the tool's exact emitted line; {@link adaptJsxBaseProps} throws
+ * if one is missing, so an upstream reflow or fix surfaces as a test failure to
+ * review instead of silently shipping the old types. Every `to` is a superset of
+ * its `from`, so nothing that type-checked before stops type-checking.
+ *
+ * - `ref`: the tool emits Solid's shape (`T` or `(e: T) => void`), which rejects
+ *   a React/Preact ref object from `useRef()` / `createRef()`. The added members
+ *   make the union a superset of React's `Ref<T>` (`RefCallback<T> |
+ *   RefObject<T | null> | null`): `{ current: T | null }` is `RefObject<T | null>`,
+ *   and a React callback ref `(el: T | null) => void` (optionally returning a
+ *   cleanup function) already fits `(e: T) => void` by parameter contravariance.
+ *   React's `Ref<T>` is written out structurally rather than referenced because
+ *   the file must compile without React installed: a `Ref` reference inside
+ *   `declare module 'react'` fails with "Cannot find name 'Ref'" in a Solid,
+ *   Svelte or component-build project, and the build drops a file that fails to
+ *   type-check. `{ current: HTMLElement | null }` additionally accepts a ref typed
+ *   to a supertype, such as `useRef<HTMLElement>(null)` or a wrapper component's
+ *   `RefObject<HTMLElement>` prop. That is sound at runtime (the framework writes
+ *   the element into the ref, and every Auro element is an `HTMLElement`) and is
+ *   common in consuming apps, though looser than React's typing of its own
+ *   elements: it also accepts a ref typed to an unrelated element class.
+ * - `style`: React's `CSSProperties` is an interface with optional members, so
+ *   it does not fit `Record<string, string | number>`, and a plain string
+ *   (`style="color: red"` in Preact/Solid) was rejected outright. An index
+ *   signature typed `any` accepts interfaces.
+ * - `popover`: the empty-string form (`popover=""`) is valid HTML.
+ * - `popovertarget`: takes the ID of the popover element, not a placement.
+ */
+const JSX_BASE_PROP_FIXES: readonly { from: string; to: string }[] = [
+  {
+    from: "  ref?: T | ((e: T) => void);\n",
+    to: "  ref?: T | ((e: T) => void) | { current: T | null } | { current: HTMLElement | null } | null;\n",
+  },
+  {
+    from: "  style?: Record<string, string | number>;\n",
+    to: "  style?: string | Record<string, any>;\n",
+  },
+  {
+    from: '  popover?: "auto" | "hint" | "manual";\n',
+    to: '  popover?: "" | "auto" | "hint" | "manual";\n',
+  },
+  {
+    from: '  popovertarget?: "top" | "bottom" | "left" | "right" | "auto";\n',
+    to: "  popovertarget?: string;\n",
+  },
+];
+
+/**
+ * HTML global attributes (and React-only special props) the JSX tool's
+ * `BaseProps` omits, so `<auro-button inert />` or `<auro-button autoFocus />`
+ * is flagged as an unknown prop. Where React's camelCase spelling differs from
+ * the lowercase HTML name (which Preact and Solid also accept), both are listed.
+ * Value types mirror React 19's `HTMLAttributes`. {@link adaptJsxBaseProps}
+ * skips any name the tool already emits, so a tool upgrade that adds one never
+ * produces a duplicate member.
+ */
+const JSX_MISSING_GLOBALS: readonly {
+  name: string;
+  doc: string;
+  type: string;
+}[] = [
+  {
+    name: "accessKey",
+    doc: "Keyboard shortcut hint for activating or focusing the element.",
+    type: "string",
+  },
+  {
+    name: "accesskey",
+    doc: "Keyboard shortcut hint for activating or focusing the element.",
+    type: "string",
+  },
+  {
+    name: "autoFocus",
+    doc: "Focuses the element when it is rendered.",
+    type: "boolean",
+  },
+  {
+    name: "autofocus",
+    doc: "Focuses the element when it is rendered.",
+    type: "boolean",
+  },
+  {
+    name: "contentEditable",
+    doc: "Whether the element's content is editable by the user.",
+    type: 'boolean | "true" | "false" | "inherit" | "plaintext-only"',
+  },
+  {
+    name: "contenteditable",
+    doc: "Whether the element's content is editable by the user.",
+    type: 'boolean | "true" | "false" | "inherit" | "plaintext-only"',
+  },
+  {
+    name: "draggable",
+    doc: "Whether the element can be dragged with the HTML Drag and Drop API.",
+    type: 'boolean | "true" | "false"',
+  },
+  {
+    name: "enterKeyHint",
+    doc: "Label hint for the enter key on virtual keyboards.",
+    type: '"enter" | "done" | "go" | "next" | "previous" | "search" | "send"',
+  },
+  {
+    name: "enterkeyhint",
+    doc: "Label hint for the enter key on virtual keyboards.",
+    type: '"enter" | "done" | "go" | "next" | "previous" | "search" | "send"',
+  },
+  {
+    name: "inert",
+    doc: "Makes the element and its subtree non-interactive and hidden from assistive technologies.",
+    type: 'boolean | ""',
+  },
+  {
+    name: "inputMode",
+    doc: "Hint for which virtual keyboard to display.",
+    type: '"none" | "text" | "tel" | "url" | "email" | "numeric" | "decimal" | "search"',
+  },
+  {
+    name: "inputmode",
+    doc: "Hint for which virtual keyboard to display.",
+    type: '"none" | "text" | "tel" | "url" | "email" | "numeric" | "decimal" | "search"',
+  },
+  {
+    name: "is",
+    doc: "Name of a customized built-in element to use.",
+    type: "string",
+  },
+  {
+    name: "nonce",
+    doc: "Cryptographic nonce used by Content Security Policy.",
+    type: "string",
+  },
+  {
+    name: "popoverTarget",
+    doc: "Turns the element into a popover control button; takes the ID of the popover element to control.",
+    type: "string",
+  },
+  {
+    name: "popoverTargetAction",
+    doc: "The action to perform on the popover element controlled by this element.",
+    type: '"show" | "hide" | "toggle"',
+  },
+  {
+    name: "spellCheck",
+    doc: "Whether the element's content is checked for spelling errors.",
+    type: 'boolean | "true" | "false"',
+  },
+  {
+    name: "spellcheck",
+    doc: "Whether the element's content is checked for spelling errors.",
+    type: 'boolean | "true" | "false"',
+  },
+  {
+    name: "suppressHydrationWarning",
+    doc: "Suppresses React's hydration mismatch warning for this element.",
+    type: "boolean",
+  },
+  {
+    name: "dangerouslySetInnerHTML",
+    doc: "Sets the element's light-DOM HTML (React). The value is not sanitized.",
+    type: "{ __html: string | object }",
+  },
+];
+
+/**
+ * Matches each element entry in the tool's `CustomElements` /
+ * `CustomElementsSolidJs` maps: `Partial<NameProps [& NameSolidJsProps] &
+ * BaseProps<Name> & BaseEvents>`.
+ */
+const JSX_ELEMENT_TYPE =
+  /Partial<(\w+Props)((?: & \w+SolidJsProps)?) & (BaseProps<\w+>) & BaseEvents>/g;
+
+/**
+ * Correct the JSX tool's global attribute types so valid framework usage
+ * type-checks. Run on the tool's output after {@link injectGlobalAttributes}.
+ * Every change is additive or loosening:
+ *
+ * 1. Rewrite the mistyped `BaseProps` members ({@link JSX_BASE_PROP_FIXES}),
+ *    most visibly `ref`, which rejected a React `useRef()` object.
+ * 2. Append the global attributes the tool omits ({@link JSX_MISSING_GLOBALS}),
+ *    skipping any it already emits.
+ * 3. Map each element as `Omit<NameProps, keyof BaseProps<Name>> & BaseProps…`.
+ *    The element type is an intersection, so a component attribute sharing a
+ *    global's name but not its type would collapse that member to `never` and
+ *    reject every value; this lets the global win instead, matching the Svelte
+ *    generator's collision rule.
+ *
+ * Throws when an expected line or the `BaseProps` block is missing, for the same
+ * reason as {@link injectGlobalAttributes}: a silent no-op would ship types that
+ * reject valid markup.
+ *
+ * @see https://github.com/orgs/AlaskaAirlines/discussions/665
+ */
+export function adaptJsxBaseProps(contents: string): string {
+  const drift = (what: string): Error =>
+    new Error(
+      `the JSX generator no longer emits ${what}; the BaseProps adaptation in ` +
+        "manifest.ts must be updated to match.",
+    );
+
+  let result = contents;
+  for (const { from, to } of JSX_BASE_PROP_FIXES) {
+    if (!result.includes(from)) {
+      throw drift(`the expected line \`${from.trim()}\``);
+    }
+    result = result.replace(from, to);
+  }
+
+  const open = BASE_PROPS_OPEN.exec(result);
+  const close = open ? result.indexOf("\n}", open.index) : -1;
+  if (!open || close === -1) {
+    throw drift("a recognizable `type BaseProps = { … }` block");
+  }
+  const block = result.slice(open.index, close + 1);
+  const additions = JSX_MISSING_GLOBALS.filter(
+    ({ name }) => !block.includes(`\n  ${name}?:`),
+  )
+    .map(({ name, doc, type }) => `  /** ${doc} */\n  ${name}?: ${type};\n`)
+    .join("");
+  result = `${result.slice(0, close + 1)}${additions}${result.slice(close + 1)}`;
+
+  const elementEntries = result.match(/": Partial</g)?.length ?? 0;
+  let rewritten = 0;
+  result = result.replace(
+    JSX_ELEMENT_TYPE,
+    (_match, props: string, solid: string, base: string) => {
+      rewritten += 1;
+      return `Partial<Omit<${props}${solid}, keyof ${base}> & ${base} & BaseEvents>`;
+    },
+  );
+  if (rewritten !== elementEntries) {
+    throw drift(
+      "element types in the form `Partial<NameProps & BaseProps<Name> & BaseEvents>`",
+    );
+  }
+  return result;
+}

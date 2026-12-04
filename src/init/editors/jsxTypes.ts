@@ -33,6 +33,11 @@
  * prop validation). `svelteGlobals: false` here — the tool already emits `role` and
  * `tabIndex`; the lowercase `role` / `tabindex` forms are Svelte-only.
  *
+ * The tool's `BaseProps` also mistypes some globals for React (`ref` rejects a
+ * `useRef()` object; `style` rejects `CSSProperties`) and omits others (`inert`,
+ * `autoFocus`, …). {@link adaptJsxBaseProps} corrects and adds them, additively,
+ * and maps each element so a global wins a name collision with a component prop.
+ *
  * `generateJsxTypes` both writes a file to `outdir` and returns the source; we
  * discard the write (scratch dir) and keep the returned string.
  *
@@ -42,6 +47,7 @@
 import { generateJsxTypes } from "@wc-toolkit/jsx-types";
 import { JSX_TYPES_FILENAME, JSX_TYPES_PATH } from "#init/editors/layout.js";
 import {
+  adaptJsxBaseProps,
   buildManifest,
   type EditorArtifact,
   ensureTrailingNewline,
@@ -93,9 +99,13 @@ export function buildJsxTypes(
 
   return {
     filename: JSX_TYPES_PATH,
-    // The tool already emits `role` / `tabIndex`, so inject ARIA / data-* only.
+    // The tool already emits `role` / `tabIndex`, so inject ARIA / data-* only,
+    // then correct the tool's mistyped globals (`ref`, `style`, `popover*`), add
+    // the ones it omits, and let globals win name collisions.
     contents: ensureTrailingNewline(
-      injectGlobalAttributes(contents, { svelteGlobals: false }),
+      adaptJsxBaseProps(
+        injectGlobalAttributes(contents, { svelteGlobals: false }),
+      ),
     ),
   };
 }
