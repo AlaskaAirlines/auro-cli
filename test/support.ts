@@ -90,20 +90,25 @@ export function forceInteractive(t: TestContext): void {
 
 /** Create a fresh temp directory to act as a fake project cwd, auto-removed. */
 export async function tempCwd(t: TestContext): Promise<string> {
+  const originalCwd = process.cwd();
   const dir = await mkdtemp(path.join(tmpdir(), "auro-cli-test-"));
   // Best-effort cleanup. On Windows a spawned child (the CLI subprocess whose
   // cwd is this dir, or the pinned `tsc` the cem-check smoke runs) can hold a
   // lock past the retry window, so removal throws EBUSY. Deleting a throwaway
   // OS temp dir must never fail the suite — retry, then swallow: the OS reclaims
   // %TEMP% regardless. (Mirrors the advisory, non-throwing gitignore module.)
-  t.after(() =>
-    rm(dir, {
+  t.after(() => {
+    // Windows can't remove a directory the process's cwd is in (EBUSY), and
+    // `t.after` hooks run in registration order, so this runs before a test's
+    // own "restore the cwd" hook. Restore it first, or every retry fails.
+    process.chdir(originalCwd);
+    return rm(dir, {
       recursive: true,
       force: true,
       maxRetries: 10,
       retryDelay: 100,
-    }).catch(() => {}),
-  );
+    }).catch(() => {});
+  });
   return dir;
 }
 
