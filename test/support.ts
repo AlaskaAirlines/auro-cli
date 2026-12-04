@@ -88,22 +88,49 @@ export function forceInteractive(t: TestContext): void {
   });
 }
 
-/** Create a fresh temp directory to act as a fake project cwd, auto-removed. */
-export async function tempCwd(t: TestContext): Promise<string> {
-  const dir = await mkdtemp(path.join(tmpdir(), "auro-cli-test-"));
-  // Best-effort cleanup. On Windows a spawned child (the CLI subprocess whose
-  // cwd is this dir, or the pinned `tsc` the cem-check smoke runs) can hold a
-  // lock past the retry window, so removal throws EBUSY. Deleting a throwaway
-  // OS temp dir must never fail the suite — retry, then swallow: the OS reclaims
-  // %TEMP% regardless. (Mirrors the advisory, non-throwing gitignore module.)
-  t.after(() =>
-    rm(dir, {
+/**
+ * Remove a test's temp directory, failing loudly if it can't be removed.
+ *
+ * On Windows a spawned child (the CLI subprocess whose cwd is this dir, or the
+ * pinned `tsc` the cem-check smoke runs) can still hold a handle for a moment
+ * after it exits, so removal retries briefly. Node backs off linearly
+ * (`retryDelay * attempt`): 5 retries at 200 ms wait at most about 3 s per
+ * entry. That covers a short-lived lock, while a real stall (for example, the
+ * process's cwd still inside the dir) fails the test in seconds instead of
+ * retrying silently for minutes.
+ *
+ * @param remove - The removal function; tests stub it.
+ */
+export async function removeTempDir(
+  dir: string,
+  remove: typeof rm = rm,
+): Promise<void> {
+  try {
+    await remove(dir, {
       recursive: true,
       force: true,
-      maxRetries: 10,
-      retryDelay: 100,
-    }).catch(() => {}),
-  );
+      maxRetries: 5,
+      retryDelay: 200,
+    });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "unknown error";
+    throw new Error(`Couldn't remove the test temp dir ${dir} (${code})`, {
+      cause: error,
+    });
+  }
+}
+
+/** Create a fresh temp directory to act as a fake project cwd, auto-removed. */
+export async function tempCwd(t: TestContext): Promise<string> {
+  const originalCwd = process.cwd();
+  const dir = await mkdtemp(path.join(tmpdir(), "auro-cli-test-"));
+  t.after(() => {
+    // Windows can't remove a directory the process's cwd is in (EBUSY), and
+    // `t.after` hooks run in registration order, so this runs before a test's
+    // own "restore the cwd" hook. Restore it first, or every retry fails.
+    process.chdir(originalCwd);
+    return removeTempDir(dir);
+  });
   return dir;
 }
 
