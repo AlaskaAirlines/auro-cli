@@ -1,3 +1,9 @@
+/**
+ * `Partial<T>` that also accepts `null` for each member, as Svelte's own
+ * attribute types do.
+ */
+type Nullable<T> = { [K in keyof T]?: T[K] | null | undefined };
+
 type BaseProps = {
   /** Defines the element's semantic role for accessibility APIs. */
   role?: string;
@@ -112,7 +118,7 @@ type BaseProps = {
   /** Custom data-* attributes for the element. */
   [key: `data-${string}`]: string | number | boolean | null | undefined;
   /** Content added between the opening and closing tags of the element */
-  children?: JSX.Element;
+  children?: any;
   /** Used for declaratively styling one or more elements using CSS (Cascading Stylesheets) */
   class?: string;
   /** Takes an object where the key is the class name(s) and the value is a boolean expression. When true, the class is applied, and when false, it is removed. */
@@ -136,7 +142,7 @@ type BaseProps = {
   /** Adds a reference for a custom element slot */
   slot?: string;
   /** Prop for setting inline styles */
-  style?: JSX.CSSProperties;
+  style?: string | Record<string, any>;
   /** Overrides the default Tab button behavior. Avoid using values other than -1 and 0. */
   tabIndex?: number;
   /** Sets the text content of the element */
@@ -145,6 +151,39 @@ type BaseProps = {
   title?: string;
   /** Passing 'no' excludes the element content from being translated. */
   translate?: "yes" | "no";
+};
+
+/**
+ * Globals the generator omits, mapped apart from `BaseProps` so a component's own
+ * declaration of the same name wins.
+ */
+type AddedGlobals = {
+  /** Keyboard shortcut hint for activating or focusing the element. */
+  accesskey?: string;
+  /** Focuses the element when it is rendered. */
+  autofocus?: boolean;
+  /** Whether the element's content is editable by the user. */
+  contenteditable?: boolean | "true" | "false" | "inherit" | "plaintext-only";
+  /** Whether the element can be dragged with the HTML Drag and Drop API. */
+  draggable?: boolean | "true" | "false";
+  /** Label hint for the enter key on virtual keyboards. */
+  enterkeyhint?: "enter" | "done" | "go" | "next" | "previous" | "search" | "send";
+  /** Makes the element and its subtree non-interactive and hidden from assistive technologies. */
+  inert?: boolean | "";
+  /** Hint for which virtual keyboard to display. */
+  inputmode?: "none" | "text" | "tel" | "url" | "email" | "numeric" | "decimal" | "search";
+  /** Name of a customized built-in element to use. */
+  is?: string;
+  /** Cryptographic nonce used by Content Security Policy. */
+  nonce?: string;
+  /** Whether the element's content is checked for spelling errors. */
+  spellcheck?: boolean | "true" | "false";
+  /** Designates the element as a popover; the empty string is the same as `auto`. */
+  popover?: "" | "auto" | "hint" | "manual";
+  /** Turns the element into a popover control button; takes the ID of the popover element to control. */
+  popovertarget?: string;
+  /** The action to perform on the popover element controlled by this element. */
+  popovertargetaction?: "show" | "hide" | "toggle";
 };
 
 type BaseEvents = {
@@ -244,8 +283,8 @@ type AuroButtonProps = {
   variant?: "primary" | "secondary" | "tertiary" | "ghost" | "flat";
 
   /** 【myapp-button】 Fired on activation. */
-  "on:click"?: (e: CustomEvent<never>) => void;
-  "onclick"?: (e: CustomEvent<never>) => void;
+  "on:click"?: (e: CustomEvent<any>) => void;
+  "onclick"?: (e: CustomEvent<any>) => void;
 };
 
 type AuroInputProps = {
@@ -272,7 +311,7 @@ export type CustomElements = {
    * - **loader** - The loading indicator.
    * - **text** - The button label text.
    */
-  "myapp-button": Partial<Omit<AuroButtonProps, keyof BaseProps> & BaseProps & Omit<BaseEvents, keyof AuroButtonProps>>;
+  "myapp-button": Nullable<Omit<AuroButtonProps, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof AuroButtonProps> & Omit<BaseEvents, keyof AuroButtonProps>>;
 
   /**
    * A text input field with built-in validation.
@@ -282,7 +321,7 @@ export type CustomElements = {
    * ### **Slots:**
    *  - **label** - The field label.
    */
-  "legacy-input": Partial<Omit<AuroInputProps, keyof BaseProps> & BaseProps & Omit<BaseEvents, keyof AuroInputProps>>;
+  "legacy-input": Nullable<Omit<AuroInputProps, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof AuroInputProps> & Omit<BaseEvents, keyof AuroInputProps>>;
 };
 
 declare global {

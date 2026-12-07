@@ -40,6 +40,15 @@ export interface ResolvedComponent {
   importPath: string;
   /** True when {@link pkg} ships more than one registered element. */
   isMonorepo: boolean;
+  /**
+   * The names the module that declares this element exports (the manifest module's
+   * `js` exports, such as `AuroMenu`). The JSX generator imports an event's detail
+   * type from the component's module, so a built-in such as `Element` in
+   * `CustomEvent<Element>` is imported from a module that does not export it;
+   * `dropUnexportedImports` uses this list to drop those. Absent for a component
+   * built without a manifest module, which falls back to its class name.
+   */
+  moduleExports?: readonly string[];
 }
 
 /** A tag registered by more than one installed package (a dedupe conflict). */
@@ -78,6 +87,32 @@ export function registeredElements(manifest: Manifest): CemDeclaration[] {
 }
 
 /**
+ * The names each registered element's declaring module exports, from the
+ * manifest's module `exports` (the `js` entries; `custom-element-definition`
+ * entries name a tag, not a type). A module with no `exports` list is left out, so
+ * its component keeps the class-name fallback.
+ */
+function moduleExportsByElement(
+  manifest: Manifest,
+): Map<CemDeclaration, string[]> {
+  const byElement = new Map<CemDeclaration, string[]>();
+  for (const mod of manifest.modules ?? []) {
+    if (!Array.isArray(mod.exports)) {
+      continue;
+    }
+    const names = (mod.exports as { kind?: string; name?: string }[])
+      .filter((entry) => entry.kind === "js" && typeof entry.name === "string")
+      .map((entry) => entry.name as string);
+    for (const declaration of mod.declarations ?? []) {
+      if (declaration.customElement && declaration.tagName) {
+        byElement.set(declaration, names);
+      }
+    }
+  }
+  return byElement;
+}
+
+/**
  * Normalise the installed packages into a flat component list, deriving each
  * component's import specifier and flagging any tag registered by more than one
  * package. Pure and side-effect-free — the network/fs work is done upstream by
@@ -110,6 +145,7 @@ export function resolveComponents(
     // The import shape is per-package: >1 registered element means the package
     // ships per-component subpath exports (an aggregated monorepo CEM).
     const isMonorepo = elements.length > 1;
+    const exportsOf = moduleExportsByElement(manifest);
     for (const declaration of elements) {
       const tagName = declaration.tagName as string;
 
@@ -138,6 +174,7 @@ export function resolveComponents(
         declaration,
         importPath: isMonorepo ? `${pkg}/${tagName}` : pkg,
         isMonorepo,
+        moduleExports: exportsOf.get(declaration),
       });
     }
   }

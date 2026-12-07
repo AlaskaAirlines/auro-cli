@@ -217,6 +217,80 @@ export function importPathsByClass(
 }
 
 /**
+ * The names each component import path can really supply: the names its
+ * declaring module exports ({@link ResolvedComponent.moduleExports}), or just the
+ * component class when the module is unknown. The input to
+ * {@link dropUnexportedImports}.
+ */
+export function exportedNamesByImportPath(
+  components: readonly ResolvedComponent[],
+): Map<string, Set<string>> {
+  const byPath = new Map<string, Set<string>>();
+  for (const component of components) {
+    const names = byPath.get(component.importPath) ?? new Set<string>();
+    for (const name of component.moduleExports ?? [
+      component.declaration.name,
+    ]) {
+      names.add(name);
+    }
+    byPath.set(component.importPath, names);
+  }
+  return byPath;
+}
+
+/** One `import type { … } from "…";` statement at the start of a line. */
+const IMPORT_TYPE_STATEMENT =
+  /^import type \{([^}]*)\} from "([^"]+)";[ \t]*\n?/gmu;
+
+/**
+ * Remove, from each `import type { … } from "path"` statement the JSX tool
+ * writes, every name the module at `path` does not export, and the whole statement
+ * when none is left.
+ *
+ * The tool imports a bare capitalized event detail, such as `Element` in
+ * `CustomEvent<Element>`, from the component's own module. That module exports
+ * the element class and little else, so the import fails (`TS2305`), resolves to
+ * `any` under `skipLibCheck`, collides when two components do it (`TS2300`), and
+ * made the `cem-check` smoke stub `Element` as a class (`TS2506` for
+ * `HTMLElement`). With the import gone, the name in the type resolves to the
+ * global type, so `event.detail` is an `Element`. A name the module does export
+ * stays imported.
+ *
+ * A path that is not in `exportedByPath`, such as a cross-package type reference
+ * the manifest points at another module, is left as written. A name that is
+ * neither exported nor a global is an unresolved name in the type text, which is
+ * still an error, but for the manifest to fix.
+ */
+export function dropUnexportedImports(
+  contents: string,
+  exportedByPath: ReadonlyMap<string, ReadonlySet<string>>,
+): string {
+  return contents.replace(
+    IMPORT_TYPE_STATEMENT,
+    (statement: string, names: string, path: string) => {
+      const exported = exportedByPath.get(path);
+      if (!exported) {
+        return statement;
+      }
+      const entries = names
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean);
+      // `A as B` is exported as `A`.
+      const kept = entries.filter((entry) =>
+        exported.has(entry.split(/\s+as\s+/u)[0].trim()),
+      );
+      if (kept.length === entries.length) {
+        return statement;
+      }
+      return kept.length > 0
+        ? `import type { ${kept.join(", ")} } from "${path}";\n`
+        : "";
+    },
+  );
+}
+
+/**
  * Assemble a Custom Elements Manifest the community tools can consume from our
  * flat `ResolvedComponent[]`: one `javascript-module` per component, its `path`
  * set to the component's `importPath` so any manifest-derived import resolves to
@@ -255,6 +329,66 @@ export function buildManifest(
         ],
       };
     }),
+  };
+}
+
+/**
+ * Rewrite the lowercase JS type words real manifests use as TypeScript type
+ * names: `array` → `any[]` (`array<T>` → `Array<T>`) and `function` →
+ * `((...args: any[]) => any)`, parenthesized so it stays valid in a union or an
+ * array type. The JSX and Svelte tools paste a manifest's
+ * `type.text` into the generated file verbatim, so `array` became
+ * `Cannot find name 'array'` (14 times for the formkit manifest) and `function`
+ * likewise. Quoted strings (`"array" | "list"`) and object keys named `array` or
+ * `function`, and method names (`array(): void`, `array<T>(x: T): void`), are
+ * left alone. Applied to the JSX and Svelte manifests only: the
+ * HTML target shows the type as documentation, and the component build already
+ * repairs unparseable types in its own self-check.
+ */
+const LOWERCASE_TYPE_WORD =
+  /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|\b(array)(?=\s*<(?:[^<>()]|<[^<>]*>)*>(?!\s*\())|\b(array|function)\b(?!\s*(?:\?\s*)?[:(<])/g;
+
+function fixTypeText(text: string): string {
+  return text.replace(
+    LOWERCASE_TYPE_WORD,
+    (_match, quoted?: string, arrayGeneric?: string, word?: string) => {
+      if (quoted) {
+        return quoted;
+      }
+      if (arrayGeneric) {
+        return "Array";
+      }
+      // The function type is parenthesized: unparenthesized it is a syntax error
+      // in a union (`string | function`) and swallows what follows it
+      // (`function | null`, `function[]`).
+      return word === "array" ? "any[]" : "((...args: any[]) => any)";
+    },
+  );
+}
+
+export function withNormalizedTypeNames(manifest: Manifest): Manifest {
+  const fixEntries = <T extends { type?: { text?: string } }>(
+    entries: T[] | undefined,
+  ): T[] | undefined =>
+    entries?.map((entry) =>
+      entry.type?.text
+        ? {
+            ...entry,
+            type: { ...entry.type, text: fixTypeText(entry.type.text) },
+          }
+        : entry,
+    );
+  return {
+    ...manifest,
+    modules: manifest.modules?.map((mod) => ({
+      ...mod,
+      declarations: mod.declarations?.map((declaration) => ({
+        ...declaration,
+        attributes: fixEntries(declaration.attributes),
+        members: fixEntries(declaration.members),
+        events: fixEntries(declaration.events),
+      })),
+    })),
   };
 }
 
@@ -466,4 +600,529 @@ export function injectGlobalAttributes(
   }
   const block = `${svelteGlobals ? SVELTE_GLOBAL_MEMBERS : ""}${GLOBAL_ARIA_ATTRS}`;
   return contents.replace(BASE_PROPS_OPEN, `$1${block}`);
+}
+
+/**
+ * In-place corrections to members of the JSX tool's hardcoded `BaseProps`
+ * (`GLOBAL_PROPS` in `@wc-toolkit/jsx-types`) whose types reject valid values.
+ * Each `from` is the tool's exact emitted line; {@link adaptJsxBaseProps} throws
+ * if one is missing, so an upstream reflow or fix surfaces as a test failure to
+ * review instead of silently shipping the old types. Every `to` is a superset of
+ * its `from`, so nothing that type-checked before stops type-checking.
+ *
+ * - `ref`: the tool emits Solid's shape (`T` or `(e: T) => void`), which rejects
+ *   a React/Preact ref object from `useRef()` / `createRef()`. The added members
+ *   make the union a superset of React's `Ref<T>` (`RefCallback<T> |
+ *   RefObject<T | null> | null`): `{ current: T | null }` is `RefObject<T | null>`,
+ *   and a React callback ref `(el: T | null) => void` (optionally returning a
+ *   cleanup function) already fits `(e: T) => void` by parameter contravariance.
+ *   React's `Ref<T>` is written out structurally rather than referenced because
+ *   the file must compile without React installed: a `Ref` reference inside
+ *   `declare module 'react'` fails with "Cannot find name 'Ref'" in a Solid,
+ *   Svelte or component-build project, and the build drops a file that fails to
+ *   type-check. `{ current: HTMLElement | null }` additionally accepts a ref typed
+ *   to a supertype, such as `useRef<HTMLElement>(null)` or a wrapper component's
+ *   `RefObject<HTMLElement>` prop. That is sound at runtime (the framework writes
+ *   the element into the ref, and every Auro element is an `HTMLElement`) and is
+ *   common in consuming apps, though looser than React's typing of its own
+ *   elements: it also accepts a ref typed to an unrelated element class.
+ *   `{ value: Element | undefined }` is Qwik's `Signal<Element | undefined>`
+ *   (`useSignal<Element>()`); `Element` also covers a signal typed to `T` or
+ *   `HTMLElement`, since a property read is covariant.
+ * - `key`: React also allows `bigint` and `null`.
+ * - `style`: React's `CSSProperties` is an interface with optional members, so
+ *   it does not fit `Record<string, string | number>`, and a plain string
+ *   (`style="color: red"` in Preact/Solid) was rejected outright. An index
+ *   signature typed `any` accepts interfaces.
+ * - `popover`: the empty-string form (`popover=""`) is valid HTML.
+ * - `popovertarget`: takes the ID of the popover element, not a placement.
+ */
+const JSX_BASE_PROP_FIXES: readonly { from: string; to: string }[] = [
+  {
+    from: "  ref?: T | ((e: T) => void);\n",
+    to: "  ref?: T | ((e: T) => void) | { current: T | null } | { current: HTMLElement | null } | { value: Element | undefined } | null;\n",
+  },
+  {
+    from: "  key?: string | number;\n",
+    to: "  key?: string | number | bigint | null;\n",
+  },
+  {
+    from: "  style?: Record<string, string | number>;\n",
+    to: "  style?: string | Record<string, any>;\n",
+  },
+  {
+    from: '  popover?: "auto" | "hint" | "manual";\n',
+    to: '  popover?: "" | "auto" | "hint" | "manual";\n',
+  },
+  {
+    from: '  popovertarget?: "top" | "bottom" | "left" | "right" | "auto";\n',
+    to: "  popovertarget?: string;\n",
+  },
+];
+
+/**
+ * HTML global attributes (and React-only special props) the JSX tool's
+ * `BaseProps` omits, so `<auro-button inert />` or `<auro-button autoFocus />`
+ * is flagged as an unknown prop. Where React's camelCase spelling differs from
+ * the lowercase HTML name (which Preact and Solid also accept), both are listed.
+ * Value types mirror React 19's `HTMLAttributes`. {@link adaptJsxBaseProps}
+ * skips any name the tool already emits, so a tool upgrade that adds one never
+ * produces a duplicate member.
+ */
+const JSX_MISSING_GLOBALS: readonly {
+  name: string;
+  doc: string;
+  type: string;
+}[] = [
+  {
+    name: "accessKey",
+    doc: "Keyboard shortcut hint for activating or focusing the element.",
+    type: "string",
+  },
+  {
+    name: "accesskey",
+    doc: "Keyboard shortcut hint for activating or focusing the element.",
+    type: "string",
+  },
+  {
+    name: "autoFocus",
+    doc: "Focuses the element when it is rendered.",
+    type: "boolean",
+  },
+  {
+    name: "autofocus",
+    doc: "Focuses the element when it is rendered.",
+    type: "boolean",
+  },
+  {
+    name: "contentEditable",
+    doc: "Whether the element's content is editable by the user.",
+    type: 'boolean | "true" | "false" | "inherit" | "plaintext-only"',
+  },
+  {
+    name: "contenteditable",
+    doc: "Whether the element's content is editable by the user.",
+    type: 'boolean | "true" | "false" | "inherit" | "plaintext-only"',
+  },
+  {
+    name: "draggable",
+    doc: "Whether the element can be dragged with the HTML Drag and Drop API.",
+    type: 'boolean | "true" | "false"',
+  },
+  {
+    name: "enterKeyHint",
+    doc: "Label hint for the enter key on virtual keyboards.",
+    type: '"enter" | "done" | "go" | "next" | "previous" | "search" | "send"',
+  },
+  {
+    name: "enterkeyhint",
+    doc: "Label hint for the enter key on virtual keyboards.",
+    type: '"enter" | "done" | "go" | "next" | "previous" | "search" | "send"',
+  },
+  {
+    name: "inert",
+    doc: "Makes the element and its subtree non-interactive and hidden from assistive technologies.",
+    type: 'boolean | ""',
+  },
+  {
+    name: "inputMode",
+    doc: "Hint for which virtual keyboard to display.",
+    type: '"none" | "text" | "tel" | "url" | "email" | "numeric" | "decimal" | "search"',
+  },
+  {
+    name: "inputmode",
+    doc: "Hint for which virtual keyboard to display.",
+    type: '"none" | "text" | "tel" | "url" | "email" | "numeric" | "decimal" | "search"',
+  },
+  {
+    name: "is",
+    doc: "Name of a customized built-in element to use.",
+    type: "string",
+  },
+  {
+    name: "nonce",
+    doc: "Cryptographic nonce used by Content Security Policy.",
+    type: "string",
+  },
+  {
+    name: "popoverTarget",
+    doc: "Turns the element into a popover control button; takes the ID of the popover element to control.",
+    type: "string",
+  },
+  {
+    name: "popoverTargetAction",
+    doc: "The action to perform on the popover element controlled by this element.",
+    type: '"show" | "hide" | "toggle"',
+  },
+  {
+    name: "spellCheck",
+    doc: "Whether the element's content is checked for spelling errors.",
+    type: 'boolean | "true" | "false"',
+  },
+  {
+    name: "spellcheck",
+    doc: "Whether the element's content is checked for spelling errors.",
+    type: 'boolean | "true" | "false"',
+  },
+  {
+    name: "suppressHydrationWarning",
+    doc: "Suppresses React's hydration mismatch warning for this element.",
+    type: "boolean",
+  },
+  {
+    name: "dangerouslySetInnerHTML",
+    doc: "Sets the element's light-DOM HTML (React). The value is not sanitized.",
+    type: "{ __html: string | object }",
+  },
+];
+
+/**
+ * Matches each element entry in the tool's `CustomElements` /
+ * `CustomElementsSolidJs` maps: `Partial<NameProps [& NameSolidJsProps] &
+ * BaseProps<Name> & BaseEvents>`.
+ */
+const JSX_ELEMENT_TYPE =
+  /Partial<(\w+Props)((?: & \w+SolidJsProps)?) & (BaseProps<\w+>) & BaseEvents>/g;
+
+/**
+ * `Partial<T>` that also accepts `null` and an explicit `undefined` for each
+ * member, the rule the Auro team settled on: a prop takes `null | undefined`,
+ * matching the Svelte output ({@link NULLABLE_TYPE}). The tool's `Partial<…>`
+ * element types make a prop optional but not `| undefined`, so under
+ * `exactOptionalPropertyTypes` a common `prop={maybeUndefined}` is rejected, and
+ * `null`, the usual "no value", never compiled. Declared once, just before
+ * `BaseProps`, and used by every element type. Purely a loosening.
+ */
+const LOOSE_TYPE = `/**
+ * \`Partial<T>\` that also accepts \`null\` and an explicit \`undefined\` for each
+ * member, so \`prop={null}\` and \`prop={undefined}\` both compile, including under
+ * \`exactOptionalPropertyTypes\`.
+ */
+type Loose<T> = { [K in keyof T]?: T[K] | null | undefined };
+
+`;
+
+/**
+ * The native event handlers of `BaseEvents` with each one replaced by a
+ * framework's own type for the same name. `D` is that framework's attribute
+ * interface (React's `DOMAttributes<HTMLElement>`): `onClick` becomes
+ * `MouseEventHandler`, `onChange` becomes `FormEventHandler`, and so on. A
+ * handler `D` does not declare keeps its native type. When `D` is `any` (the
+ * framework is not installed) every handler keeps its native type. It takes `D`
+ * as a type parameter so the file itself never names a framework.
+ */
+const EVENTS_FROM_TYPE = `/**
+ * \`BaseEvents\` with each handler replaced by the framework's own type for the
+ * same name, where \`D\` declares it; unchanged when \`D\` is \`any\`.
+ */
+type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, Extract<keyof BaseEvents, keyof D>> & Omit<BaseEvents, keyof D>;
+
+`;
+
+/**
+ * Why React is typed apart from the other frameworks. In React, `onClick` on a
+ * custom element receives a synthetic `React.MouseEvent`, not a native
+ * `MouseEvent`, so a handler annotated `(e: React.MouseEvent) => …` is the right
+ * code, and the shared native-event types rejected it. The three React modules
+ * the tool augments therefore use `CustomElementsOf<EventsFrom<DOMAttributes>>`
+ * (React's own handler types) while every other framework keeps
+ * `CustomElements`, which is `CustomElementsOf<BaseEvents>`. The global `JSX`
+ * block gets the same type: React 18's `JSX.IntrinsicElements` also extends the
+ * global one, and two bases that type the same tag differently are an error
+ * ("cannot simultaneously extend").
+ *
+ * `import("react")` is only resolvable in a React project. The `@ts-expect-error`
+ * keeps the file type-checking everywhere else (the component build checks its
+ * output without React installed), where the types simply fall back to `any`.
+ */
+const REACT_MODULES_EXTENDS =
+  /(declare (?:module '(?:react|react\/jsx-runtime|react\/jsx-dev-runtime)'|global) \{\n\s*namespace JSX \{\n)(\s*)interface IntrinsicElements extends CustomElements \{\}/g;
+
+interface GlobalMember {
+  name: string;
+  doc: string;
+  type: string;
+}
+
+function baseDrift(generator: string, what: string): Error {
+  return new Error(
+    `the ${generator} generator no longer emits ${what}; the BaseProps adaptation in ` +
+      "manifest.ts must be updated to match.",
+  );
+}
+
+/**
+ * Rewrite each `from` line of a generator's `BaseProps` to its `to`. Throws when
+ * a `from` is missing, so an upstream reflow or fix fails loudly instead of
+ * silently shipping the old types.
+ */
+function applyBaseFixes(
+  contents: string,
+  fixes: readonly { from: string; to: string }[],
+  generator: string,
+): string {
+  let result = contents;
+  for (const { from, to } of fixes) {
+    if (!result.includes(from)) {
+      throw baseDrift(generator, `the expected line \`${from.trim()}\``);
+    }
+    result = result.replace(from, to);
+  }
+  return result;
+}
+
+/**
+ * Declare the `members` the generator's `BaseProps` omits as a separate
+ * `AddedGlobals` type, right after `BaseProps`, skipping any name `BaseProps`
+ * already emits so a tool upgrade never produces a duplicate member.
+ *
+ * It is a separate type, not more `BaseProps` members, because the two are mapped
+ * differently. A global the tool already emits wins a name collision with a
+ * component's own attribute (`Omit<NameProps, keyof BaseProps>`). An added global
+ * must not: real components declare `inputmode: string` and `spellcheck: string`,
+ * and letting the narrower added global replace those would reject a `string`
+ * wrapper prop that compiled before. So each element maps
+ * `Omit<AddedGlobals, keyof NameProps>` and the component's declaration wins.
+ */
+function declareAddedGlobals(
+  contents: string,
+  members: readonly GlobalMember[],
+  generator: string,
+): string {
+  const open = BASE_PROPS_OPEN.exec(contents);
+  const close = open ? contents.indexOf("\n}", open.index) : -1;
+  const end = close === -1 ? -1 : contents.indexOf(";", close);
+  if (!open || end === -1) {
+    throw baseDrift(generator, "a recognizable `type BaseProps = { … }` block");
+  }
+  const block = contents.slice(open.index, close + 1);
+  const additions = members
+    .filter(({ name }) => !block.includes(`\n  ${name}?:`))
+    .map(({ name, doc, type }) => `  /** ${doc} */\n  ${name}?: ${type};\n`)
+    .join("");
+  const declaration = `\n\n/**\n * Globals the generator omits, mapped apart from \`BaseProps\` so a component's own\n * declaration of the same name wins.\n */\ntype AddedGlobals = {\n${additions}};`;
+  return `${contents.slice(0, end + 1)}${declaration}${contents.slice(end + 1)}`;
+}
+
+/**
+ * Correct the JSX tool's global attribute types so valid framework usage
+ * type-checks. Run it on the tool's output; it does not need
+ * {@link injectGlobalAttributes} first (the component build calls it alone).
+ * Every change is additive or loosening, except in a React project: its event
+ * handlers now take React's own types, so a handler annotated with the native DOM
+ * type (`(e: MouseEvent) => …`) is rejected there and `React.MouseEvent` is accepted.
+ *
+ * 1. Rewrite the mistyped `BaseProps` members ({@link JSX_BASE_PROP_FIXES}),
+ *    most visibly `ref`, which rejected a React `useRef()` object.
+ * 2. Declare the global attributes the tool omits ({@link JSX_MISSING_GLOBALS})
+ *    as `AddedGlobals`, skipping any it already emits.
+ * 3. Map each element as `Loose<Omit<NameProps, keyof BaseProps<Name>> &
+ *    BaseProps<Name> & Omit<AddedGlobals, keyof NameProps> & BaseEvents>`. The
+ *    element type is an intersection, so a component attribute sharing a name
+ *    with a global but not its type would collapse that member to `never` and
+ *    reject every value. The tool's own globals win (the first `Omit`), matching
+ *    the Svelte generator's collision rule; the added globals do not (the second),
+ *    so a component's `inputmode: string` keeps its type. `Loose` is `Partial`
+ *    that also accepts `null` and an explicit `undefined` ({@link LOOSE_TYPE}).
+ * 4. Make the element map generic over its event types, and point the React
+ *    modules at React's own handler types ({@link REACT_MODULES_EXTENDS}).
+ *
+ * Throws when an expected line, the `BaseProps` block, the expected
+ * `Partial<…>` element types, the `CustomElements` / `CustomElementsSolidJs` maps,
+ * or the React and global `JSX` module augmentations are missing, for the same reason as
+ * {@link injectGlobalAttributes}: a silent no-op would ship types that reject
+ * valid markup.
+ *
+ * @see https://github.com/orgs/AlaskaAirlines/discussions/665
+ */
+export function adaptJsxBaseProps(contents: string): string {
+  let result = applyBaseFixes(contents, JSX_BASE_PROP_FIXES, "JSX");
+  result = declareAddedGlobals(result, JSX_MISSING_GLOBALS, "JSX");
+
+  const elementEntries = result.match(/": Partial</g)?.length ?? 0;
+  let rewritten = 0;
+  result = result.replace(
+    JSX_ELEMENT_TYPE,
+    (_match, props: string, solid: string, base: string) => {
+      rewritten += 1;
+      const declared = solid ? `(${props}${solid})` : props;
+      return `Loose<Omit<${props}${solid}, keyof ${base}> & ${base} & Omit<AddedGlobals, keyof ${declared}> & BaseEvents>`;
+    },
+  );
+  if (rewritten !== elementEntries) {
+    throw baseDrift(
+      "JSX",
+      "element types in the form `Partial<NameProps & BaseProps<Name> & BaseEvents>`",
+    );
+  }
+
+  result = parameterizeEventTypes(result);
+
+  const open = BASE_PROPS_OPEN.exec(result);
+  if (!open) {
+    throw baseDrift("JSX", "a recognizable `type BaseProps = { … }` block");
+  }
+  return `${result.slice(0, open.index)}${LOOSE_TYPE}${EVENTS_FROM_TYPE}${result.slice(open.index)}`;
+}
+
+/**
+ * Make the tool's `CustomElements` map generic over the event types
+ * (`CustomElementsOf<E>`, with `CustomElements = CustomElementsOf<BaseEvents>`)
+ * and make the three React modules extend it with React's own handler types. A
+ * package whose elements have no tag names has an empty map, which is valid.
+ * `CustomElementsSolidJs` and every other framework are unchanged.
+ */
+function parameterizeEventTypes(contents: string): string {
+  const mapOpen = "export type CustomElements = {";
+  const solidOpen = "export type CustomElementsSolidJs = {";
+  const start = contents.indexOf(mapOpen);
+  const solid = contents.indexOf(solidOpen);
+  if (start === -1 || solid < start) {
+    throw baseDrift(
+      "JSX",
+      "the `CustomElements` and `CustomElementsSolidJs` type maps",
+    );
+  }
+
+  const span = contents.slice(start, solid);
+  const entries = span.match(/": Loose</g)?.length ?? 0;
+  let swapped = 0;
+  const generic = span
+    .replace(mapOpen, "export type CustomElementsOf<E> = {")
+    .replace(/& BaseEvents>;/g, () => {
+      swapped += 1;
+      return "& E>;";
+    });
+  if (swapped !== entries) {
+    throw baseDrift(
+      "JSX",
+      "element types ending in `& BaseEvents>` in the `CustomElements` map",
+    );
+  }
+
+  let result = `${contents.slice(0, start)}${generic.replace(/\s*$/u, "")}\n\nexport type CustomElements = CustomElementsOf<BaseEvents>;\n\n${contents.slice(solid)}`;
+
+  let reactModules = 0;
+  result = result.replace(
+    REACT_MODULES_EXTENDS,
+    (_match, head: string, indent: string) => {
+      reactModules += 1;
+      return `${head}${indent}// @ts-ignore -- React's types exist only in a React project\n${indent}interface IntrinsicElements extends CustomElementsOf<EventsFrom<import("react").DOMAttributes<HTMLElement>>> {}`;
+    },
+  );
+  if (reactModules !== 4) {
+    throw baseDrift(
+      "JSX",
+      "the `react`, `react/jsx-runtime`, `react/jsx-dev-runtime` and global `JSX` augmentations",
+    );
+  }
+  return result;
+}
+
+/**
+ * In-place corrections to the Svelte tool's `BaseProps`. Its `style` is typed
+ * `JSX.CSSProperties` only, but Svelte markup writes `style="color: red"`, and it
+ * names a global `JSX` namespace that Svelte 5 does not provide. Both now avoid
+ * `JSX`; `style` accepts a string or an object.
+ */
+const SVELTE_BASE_PROP_FIXES: readonly { from: string; to: string }[] = [
+  {
+    from: "  style?: JSX.CSSProperties;\n",
+    to: "  style?: string | Record<string, any>;\n",
+  },
+  {
+    // Svelte 5 has no global `JSX` namespace, so `JSX.Element` was an unresolved
+    // name (an error under `skipLibCheck: false`). A Svelte `children` is a
+    // snippet, not a JSX element.
+    from: "  children?: JSX.Element;\n",
+    to: "  children?: any;\n",
+  },
+];
+
+/**
+ * Globals the Svelte tool's `BaseProps` omits, so `<auro-button inert />` or
+ * `<auro-button popovertarget="menu" />` is flagged as an unknown prop. Svelte
+ * markup uses the lowercase HTML names, so these are the lowercase entries of
+ * {@link JSX_MISSING_GLOBALS} (the camelCase and React-only ones are dropped),
+ * plus the popover trio, which the Svelte tool lacks entirely (the JSX tool
+ * already emits them).
+ */
+const SVELTE_MISSING_GLOBALS: readonly GlobalMember[] = [
+  ...JSX_MISSING_GLOBALS.filter(({ name }) => name === name.toLowerCase()),
+  {
+    name: "popover",
+    doc: "Designates the element as a popover; the empty string is the same as `auto`.",
+    type: '"" | "auto" | "hint" | "manual"',
+  },
+  {
+    name: "popovertarget",
+    doc: "Turns the element into a popover control button; takes the ID of the popover element to control.",
+    type: "string",
+  },
+  {
+    name: "popovertargetaction",
+    doc: "The action to perform on the popover element controlled by this element.",
+    type: '"show" | "hide" | "toggle"',
+  },
+];
+
+/**
+ * Matches each element entry after the Svelte collision override:
+ * `Partial<Omit<NameProps, keyof BaseProps> & BaseProps & Omit<BaseEvents,
+ * keyof NameProps>>`.
+ */
+const SVELTE_ELEMENT_TYPE =
+  /Partial<Omit<(\w+)Props, keyof BaseProps> & BaseProps & Omit<BaseEvents, keyof \1Props>>/g;
+
+/**
+ * `Partial<T>` that also accepts `null` (and an explicit `undefined`) for each
+ * member. In Svelte `null` is the normal way to say "no value": Svelte's own
+ * attribute types allow it (`id?: string | undefined | null`), and at runtime it
+ * sets the property to `null` when the element has one and removes the attribute
+ * when it does not. The tool's `Partial<…>` allowed only `undefined`, so
+ * `<auro-input error={message}>` with `message: string | null` was rejected.
+ * Declared once, just before `BaseProps`, and used by every Svelte element type.
+ */
+const NULLABLE_TYPE = `/**
+ * \`Partial<T>\` that also accepts \`null\` for each member, as Svelte's own
+ * attribute types do.
+ */
+type Nullable<T> = { [K in keyof T]?: T[K] | null | undefined };
+
+`;
+
+/**
+ * Correct the Svelte tool's global attribute types: let `style` take a string,
+ * declare the globals it omits as `AddedGlobals`, mapped so a component's own
+ * declaration of the same name wins (see {@link declareAddedGlobals}), and map each
+ * element with {@link NULLABLE_TYPE} so a prop accepts `null`. Run it on
+ * the tool's output *after* the collision override has rewritten the element
+ * types, since it extends that mapping. Additive, and throws on drift like
+ * {@link adaptJsxBaseProps}.
+ */
+export function adaptSvelteBaseProps(contents: string): string {
+  const fixed = applyBaseFixes(contents, SVELTE_BASE_PROP_FIXES, "Svelte");
+  const declared = declareAddedGlobals(fixed, SVELTE_MISSING_GLOBALS, "Svelte");
+
+  const elementEntries = declared.match(/": Partial</g)?.length ?? 0;
+  let rewritten = 0;
+  const mapped = declared.replace(
+    SVELTE_ELEMENT_TYPE,
+    (_match, props: string) => {
+      rewritten += 1;
+      return `Nullable<Omit<${props}Props, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof ${props}Props> & Omit<BaseEvents, keyof ${props}Props>>`;
+    },
+  );
+  if (rewritten !== elementEntries) {
+    throw baseDrift(
+      "Svelte",
+      "element types in the form `Partial<Omit<NameProps, keyof BaseProps> & BaseProps & Omit<BaseEvents, keyof NameProps>>`",
+    );
+  }
+
+  const open = BASE_PROPS_OPEN.exec(mapped);
+  if (!open) {
+    throw baseDrift("Svelte", "a recognizable `type BaseProps = { … }` block");
+  }
+  return `${mapped.slice(0, open.index)}${NULLABLE_TYPE}${mapped.slice(open.index)}`;
 }

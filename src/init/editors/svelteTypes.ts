@@ -37,8 +37,19 @@
  * distinguishes them from inherited global HTML attributes),
  * {@link addSvelte5EventHandlers} (Svelte 4 *and* 5 event syntax — this also
  * derives the Svelte-5 property form of the native events above),
- * {@link injectGlobalAttributes} (ARIA / `data-*` into `BaseProps`), and
+ * {@link injectGlobalAttributes} (ARIA / `data-*` into `BaseProps`),
+ * {@link normalizeEventTypes} (an event with no detail type is `CustomEvent<any>`,
+ * not `CustomEvent<never>`; an event typed as an event is that event, not a
+ * `CustomEvent` wrapping it),
+ * {@link adaptSvelteBaseProps} (accept a string `style` and `null` on any prop; add the globals the
+ * tool omits, such as `inert` and `popovertarget`, so that a component's own
+ * declaration of the same name still wins), and
  * {@link globalizeSvelteNamespace} (global vs module-scoped augmentation).
+ *
+ * The tool types props from CEM *attributes*, which are lowercase, so
+ * {@link withPropertyAliases} also declares the camelCase property name where it
+ * differs only by case (`multiselect` → `multiSelect`); Svelte 5 sets a property
+ * when the name exists on the element, so `multiSelect={true}` works at runtime.
  *
  * @see docs/pt-m2-completion-plan.md → build-order step 2.
  */
@@ -51,13 +62,16 @@ import {
   SVELTE_TYPES_PATH,
 } from "#init/editors/layout.js";
 import {
+  adaptSvelteBaseProps,
   buildManifest,
   type EditorArtifact,
   ensureTrailingNewline,
   injectGlobalAttributes,
+  withNormalizedTypeNames,
   withTempDir,
 } from "#init/editors/manifest.js";
 import type { ResolvedComponent } from "#init/resolver.js";
+import type { CemAttribute, Manifest } from "#utils/cem.js";
 
 /**
  * The exact module-scoped `svelteHTML` augmentation the community tool emits
@@ -152,11 +166,14 @@ const NATIVE_DOM_EVENTS = `
  * For each emitted `"on:NAME"?: <handler>;` line, emit an additional sibling
  * `"onNAME"?: <handler>;` carrying the identical `CustomEvent` signature, so both
  * the Svelte 4 directive and the Svelte 5 property form resolve against the same
- * event type. The `on` + verbatim-name convention matches what the JSX tool
- * already emits. Components with no events produce no matches and pass through
+ * event type. A long signature is wrapped over several lines by prettier, so the
+ * match crosses lines: matching only one line left such an event (for example
+ * `auroMenu-loadingChange`) without its Svelte 5 property form. The `on` +
+ * verbatim-name convention matches what the JSX tool already emits. Components with no events produce no matches and pass through
  * unchanged, so this is a safe no-op when there is nothing to augment.
  */
-const SVELTE4_EVENT_HANDLER = /^([ \t]*)"on:([^"]+)"(\?:.*=> void;)$/gmu;
+const SVELTE4_EVENT_HANDLER =
+  /^([ \t]*)"on:([^"]+)"(\?:(?:(?!\n[ \t]*["/])[\s\S])*?=> void;)$/gmu;
 
 function addSvelte5EventHandlers(contents: string): string {
   return contents.replace(
@@ -337,6 +354,151 @@ function globalizeSvelteNamespace(contents: string): string {
 }
 
 /**
+ * The DOM event types a manifest may name as an event's type. A closed list, not a
+ * `…Event` pattern: a detail type that merely ends in `Event` (`PickEvent`) is a
+ * detail shape, not the event itself.
+ */
+const DOM_EVENT_TYPES = [
+  "Event",
+  "UIEvent",
+  "MouseEvent",
+  "PointerEvent",
+  "KeyboardEvent",
+  "FocusEvent",
+  "InputEvent",
+  "WheelEvent",
+  "TouchEvent",
+  "DragEvent",
+  "ClipboardEvent",
+  "AnimationEvent",
+  "TransitionEvent",
+  "CompositionEvent",
+  "SubmitEvent",
+  "ErrorEvent",
+  "ProgressEvent",
+  "StorageEvent",
+  "ToggleEvent",
+  "MessageEvent",
+  "PopStateEvent",
+  "HashChangeEvent",
+  "BeforeUnloadEvent",
+  "FormDataEvent",
+];
+
+/** An event type name: `CustomEvent`, `CustomEvent<…>`, or a DOM event type. */
+const EVENT_TYPE_NAME = new RegExp(
+  `^(?:CustomEvent(?:<.+>)?|${DOM_EVENT_TYPES.join("|")})$`,
+  "u",
+);
+
+/**
+ * One handler entry the tool writes for a component event:
+ * `"on:name"?: (e: CustomEvent<T>) => void;`. A long one is wrapped by prettier
+ * over several lines (`(` newline `e: …,` newline `) => void;`), so the match
+ * crosses lines. The lookahead stops it at the next entry or comment, so one match
+ * never swallows its neighbour.
+ */
+const WRAPPED_EVENT_HANDLER =
+  /^([ \t]*"on:?[^"]+"\?: )\(\s*e: CustomEvent<((?:(?!\n[ \t]*["/])[\s\S])*?)>,?\s*\) => void;$/gmu;
+
+/**
+ * Correct the event handler types the tool writes for component events. It wraps
+ * the manifest's event `type.text` as the *detail* type, which is wrong in two
+ * ways:
+ *
+ *  - No type: `CustomEvent<never>`, so a handler reading `e.detail` (or any field)
+ *    fails to compile even when the event carries data. Real formkit manifests
+ *    leave 13 of 65 events untyped. It becomes `CustomEvent<any>`, as the JSX tool
+ *    emits for the same events.
+ *  - A type that names the event itself (`CustomEvent`, `Event`, `InputEvent`,
+ *    `CustomEvent<{ … }>`): it becomes `CustomEvent<CustomEvent>`, typing `detail`
+ *    as an event. Real manifests do this for most events (`auro-checkbox`
+ *    `auroCheckbox-input` is `CustomEvent`). The event type itself is the handler
+ *    argument, as in the JSX output: `(e: CustomEvent)`, `(e: Event)`.
+ *
+ * A type that really is a detail shape (`{ id: string }`) is left alone. A handler
+ * written for an unrelated event type is still rejected, because `CustomEvent`
+ * lacks that event's fields.
+ */
+function normalizeEventTypes(contents: string): string {
+  return contents.replace(
+    WRAPPED_EVENT_HANDLER,
+    (match: string, head: string, inner: string) => {
+      // A wrapped entry may spread its type over several lines.
+      const type = inner.replace(/\s+/gu, " ").trim();
+      if (type === "never") {
+        return `${head}(e: CustomEvent<any>) => void;`;
+      }
+      return EVENT_TYPE_NAME.test(type)
+        ? `${head}(e: ${type}) => void;`
+        : match;
+    },
+  );
+}
+
+/**
+ * Add a camelCase property-name sibling for each attribute whose `fieldName`
+ * differs from its `name` only by case. Svelte markup may set the property
+ * (`<auro-select multiSelect />`) as well as the attribute (`multiselect`), but
+ * the tool only declares the attribute names, so the property form was flagged
+ * as an unknown prop. Skipped on purpose:
+ *
+ *  - `on*` names (`ondark` → `onDark`): Svelte 5 reads a prop named `on…` as an
+ *    event handler, so declaring it would mislead.
+ *  - Names that differ by more than case (`open` → `isPopoverVisible`,
+ *    `data-active` → `onActive`): not a spelling of the same attribute.
+ *  - Names that are already declared on the component.
+ *
+ * The sibling keeps the attribute's type; a name that collides with a global
+ * (`tabindex` → `tabIndex`) yields to it through the collision rule.
+ */
+function withPropertyAliases(manifest: Manifest): Manifest {
+  const aliasesFor = (attributes: CemAttribute[]): CemAttribute[] => {
+    const declared = new Set(attributes.map((attribute) => attribute.name));
+    const aliases: CemAttribute[] = [];
+    for (const attribute of attributes) {
+      const field = attribute.fieldName;
+      if (
+        !field ||
+        field === attribute.name ||
+        field.toLowerCase() !== attribute.name.toLowerCase() ||
+        /^on[A-Z]/u.test(field) ||
+        declared.has(field)
+      ) {
+        continue;
+      }
+      declared.add(field);
+      aliases.push({
+        ...attribute,
+        name: field,
+        fieldName: field,
+        description:
+          `${attribute.description ?? ""} (Property-name form of the \`${attribute.name}\` attribute.)`.trim(),
+      });
+    }
+    return aliases;
+  };
+
+  return {
+    ...manifest,
+    modules: manifest.modules?.map((mod) => ({
+      ...mod,
+      declarations: mod.declarations?.map((declaration) =>
+        declaration.attributes
+          ? {
+              ...declaration,
+              attributes: [
+                ...declaration.attributes,
+                ...aliasesFor(declaration.attributes),
+              ],
+            }
+          : declaration,
+      ),
+    })),
+  };
+}
+
+/**
  * Render the Svelte `.d.ts` for the resolved component set. Returns the
  * artifact's project-root-relative path plus its contents; writing is the
  * caller's job.
@@ -345,7 +507,9 @@ export function buildSvelteTypes(
   components: readonly ResolvedComponent[],
   resolvedTags: ReadonlyMap<string, string>,
 ): EditorArtifact {
-  const manifest = buildManifest(components, resolvedTags);
+  const manifest = withPropertyAliases(
+    withNormalizedTypeNames(buildManifest(components, resolvedTags)),
+  );
   const markerByClass = markerLabelsByClass(components, resolvedTags);
 
   const contents = withTempDir((outdir) => {
@@ -368,14 +532,21 @@ export function buildSvelteTypes(
     filename: SVELTE_TYPES_PATH,
     contents: ensureTrailingNewline(
       globalizeSvelteNamespace(
-        overrideCollidingBaseMembers(
-          injectGlobalAttributes(
-            addSvelte5EventHandlers(
-              labelComponentMembers(contents, markerByClass),
+        // After the collision override: it extends the element mapping that
+        // override writes.
+        adaptSvelteBaseProps(
+          overrideCollidingBaseMembers(
+            injectGlobalAttributes(
+              addSvelte5EventHandlers(
+                labelComponentMembers(
+                  normalizeEventTypes(contents),
+                  markerByClass,
+                ),
+              ),
+              // Svelte's BaseProps lacks the lowercase `role` / `tabindex` HTML
+              // globals too, so add them alongside the ARIA set.
+              { svelteGlobals: true },
             ),
-            // Svelte's BaseProps lacks the lowercase `role` / `tabindex` HTML
-            // globals too, so add them alongside the ARIA set.
-            { svelteGlobals: true },
           ),
         ),
       ),

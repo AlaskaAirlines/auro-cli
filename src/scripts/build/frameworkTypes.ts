@@ -1,4 +1,8 @@
 import { generateJsxTypes } from "@wc-toolkit/jsx-types";
+import {
+  adaptJsxBaseProps,
+  dropUnexportedImports,
+} from "#init/editors/manifest.js";
 
 /**
  * A type in the Custom Elements Manifest, such as a field's or an event's type.
@@ -78,9 +82,7 @@ const SOURCE_DIR = "src/";
 export function sourceStem(modulePath: string): string | undefined {
   const normalized = modulePath.replace(/^\.?\//, "");
   if (!normalized.startsWith(SOURCE_DIR)) return undefined;
-  const stem = normalized
-    .slice(SOURCE_DIR.length)
-    .replace(/\.[cm]?[jt]s$/, "");
+  const stem = normalized.slice(SOURCE_DIR.length).replace(/\.[cm]?[jt]s$/, "");
   // A `..` segment would put the declaration file outside `dist/`.
   if (stem.split(/[\\/]/).includes("..")) return undefined;
   return stem;
@@ -138,45 +140,6 @@ export function publishedModules(manifest: CemManifest): CemManifest {
   };
 }
 
-/** An event detail type `generateJsxTypes` imports from the component's module. */
-const IMPORTED_EVENT_DETAIL = /^CustomEvent<\s*([A-Z][\w$]*)\s*>$/;
-
-/**
- * Returns a copy of the manifest with each bare `CustomEvent<Name>` event type
- * written as `CustomEvent<globalThis.Name>`.
- *
- * `generateJsxTypes` imports a PascalCase event detail, such as `Element` in
- * `CustomEvent<Element>`, from the component's module, which only declares
- * element classes. `replaceInvalidTypes` has already written any name that
- * doesn't resolve on its own as `any`, so a name still here is a global type.
- * Qualifying it keeps the tool from importing it.
- */
-export function qualifyGlobalEventDetails(manifest: CemManifest): CemManifest {
-  return {
-    ...manifest,
-    modules: manifest.modules?.map((mod) => ({
-      ...mod,
-      declarations: mod.declarations?.map((declaration) => ({
-        ...declaration,
-        events: declaration.events?.map((event) => {
-          const detail = IMPORTED_EVENT_DETAIL.exec(
-            event.type?.text?.trim() ?? "",
-          )?.[1];
-          return detail
-            ? {
-                ...event,
-                type: {
-                  ...event.type,
-                  text: `CustomEvent<globalThis.${detail}>`,
-                },
-              }
-            : event;
-        }),
-      })),
-    })),
-  };
-}
-
 /**
  * Returns a copy of the manifest with the `references` removed from every
  * member, attribute, and event type.
@@ -221,14 +184,29 @@ declare global {
 `;
 
 /**
+ * The names each module's declaration file declares, keyed by the import path the
+ * generated types use for it. `publishedModules` has already pruned each module's
+ * exports to the element classes it declares itself, because `emitTypeDeclarations`
+ * writes only those into `dist/<stem>.d.ts`.
+ */
+function declaredNamesByTypePath(
+  manifest: CemManifest,
+): Map<string, Set<string>> {
+  return new Map(
+    (manifest.modules ?? []).map((mod) => [
+      componentTypePath("", undefined, mod.path),
+      new Set((mod.exports ?? []).map((entry) => entry.name)),
+    ]),
+  );
+}
+
+/**
  * Builds the contents of `dist/custom-element-jsx.d.ts`: the JSX, Solid, and
  * Svelte element types for the package's custom elements. Returns `undefined`
  * when the package defines none.
  */
 export function buildFrameworkTypes(manifest: CemManifest): string | undefined {
-  const published = qualifyGlobalEventDetails(
-    stripTypeReferences(publishedModules(manifest)),
-  );
+  const published = stripTypeReferences(publishedModules(manifest));
   const hasElements = (published.modules ?? []).some((mod) =>
     (mod.declarations ?? []).some((declaration) => declaration.customElement),
   );
@@ -252,5 +230,16 @@ export function buildFrameworkTypes(manifest: CemManifest): string | undefined {
     },
   );
 
-  return jsxTypes ? `${jsxTypes}${SVELTE_AUGMENTATION}` : undefined;
+  if (!jsxTypes) {
+    return undefined;
+  }
+  // The tool imports a bare event detail, such as `Element` in `CustomEvent<Element>`,
+  // from the component's module, which declares only the element classes. Drop the
+  // names a module does not declare, as `auro init --jsx` does, so a built-in
+  // resolves to the global type and a class the module does declare stays imported.
+  // Then correct the tool's mistyped globals (`ref`, `style`, `popover*`), add the
+  // ones it omits, and let globals win name collisions, as `auro init --jsx` does.
+  return `${adaptJsxBaseProps(
+    dropUnexportedImports(jsxTypes, declaredNamesByTypePath(published)),
+  )}${SVELTE_AUGMENTATION}`;
 }

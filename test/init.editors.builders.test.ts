@@ -171,7 +171,7 @@ test("Svelte inlines CEM types and emits no package class import", () => {
 
 test("Svelte emits both the Svelte 4 directive and Svelte 5 property event handler", () => {
   const svelte = buildSvelteTypes(COMPONENTS, RESOLVED_TAGS).contents;
-  const handler = String.raw`\?: \(e: CustomEvent<never>\) => void;`;
+  const handler = String.raw`\?: \(e: CustomEvent<any>\) => void;`;
   // Svelte 4 directive form (what the community tool emits).
   assert.match(
     svelte,

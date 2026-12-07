@@ -33,6 +33,13 @@
  * prop validation). `svelteGlobals: false` here — the tool already emits `role` and
  * `tabIndex`; the lowercase `role` / `tabindex` forms are Svelte-only.
  *
+ * The tool's `BaseProps` also mistypes some globals for React (`ref` rejects a
+ * `useRef()` object; `style` rejects `CSSProperties`) and omits others (`inert`,
+ * `autoFocus`, …). {@link adaptJsxBaseProps} corrects and adds them, and maps each
+ * element so the tool's own globals win a name collision with a component
+ * attribute while the globals it adds do not. React gets React's own event handler
+ * types; every other framework keeps the native ones.
+ *
  * `generateJsxTypes` both writes a file to `outdir` and returns the source; we
  * discard the write (scratch dir) and keep the returned string.
  *
@@ -42,11 +49,15 @@
 import { generateJsxTypes } from "@wc-toolkit/jsx-types";
 import { JSX_TYPES_FILENAME, JSX_TYPES_PATH } from "#init/editors/layout.js";
 import {
+  adaptJsxBaseProps,
   buildManifest,
+  dropUnexportedImports,
   type EditorArtifact,
   ensureTrailingNewline,
+  exportedNamesByImportPath,
   importPathsByClass,
   injectGlobalAttributes,
+  withNormalizedTypeNames,
   withTempDir,
 } from "#init/editors/manifest.js";
 import type { ResolvedComponent } from "#init/resolver.js";
@@ -60,7 +71,7 @@ export function buildJsxTypes(
   resolvedTags: ReadonlyMap<string, string>,
 ): EditorArtifact {
   // Canonical tags — the swap happens through `tagFormatter`, not the manifest.
-  const manifest = buildManifest(components);
+  const manifest = withNormalizedTypeNames(buildManifest(components));
   const importPaths = importPathsByClass(components);
 
   const contents = withTempDir((outdir) =>
@@ -93,9 +104,21 @@ export function buildJsxTypes(
 
   return {
     filename: JSX_TYPES_PATH,
-    // The tool already emits `role` / `tabIndex`, so inject ARIA / data-* only.
+    // The tool already emits `role` / `tabIndex`, so inject ARIA / data-* only,
+    // then correct the tool's mistyped globals (`ref`, `style`, `popover*`), add
+    // the ones it omits, and let globals win name collisions.
     contents: ensureTrailingNewline(
-      injectGlobalAttributes(contents, { svelteGlobals: false }),
+      adaptJsxBaseProps(
+        injectGlobalAttributes(
+          // The tool imports a built-in event detail (`Element`) from the
+          // component's module, which does not export it; drop those first.
+          dropUnexportedImports(
+            contents,
+            exportedNamesByImportPath(components),
+          ),
+          { svelteGlobals: false },
+        ),
+      ),
     ),
   };
 }
