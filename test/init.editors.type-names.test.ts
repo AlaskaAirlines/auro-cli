@@ -74,6 +74,24 @@ const LISTS: ResolvedComponent = {
         description: "Keeps its quoted words.",
         type: { text: '"array" | "function"' },
       },
+      {
+        name: "mixedfn",
+        fieldName: "mixedFn",
+        description: "A string or a function.",
+        type: { text: "string | function" },
+      },
+      {
+        name: "nullablefn",
+        fieldName: "nullableFn",
+        description: "A function or null.",
+        type: { text: "function | null" },
+      },
+      {
+        name: "fnlist",
+        fieldName: "fnList",
+        description: "Functions.",
+        type: { text: "function[]" },
+      },
     ],
     slots: [],
     events: [
@@ -87,6 +105,27 @@ const LISTS: ResolvedComponent = {
 };
 
 test("withNormalizedTypeNames rewrites lowercase type words and nothing else", () => {
+  const cases: Array<[string, string]> = [
+    ["array", "any[]"],
+    ["array<string>", "Array<string>"],
+    ["Map<string, array>", "Map<string, any[]>"],
+    ["function", "((...args: any[]) => any)"],
+    // Parenthesized: unparenthesized it is a syntax error in a union, and swallows
+    // what follows it.
+    ["string | function", "string | ((...args: any[]) => any)"],
+    ["function | null", "((...args: any[]) => any) | null"],
+    ["function[]", "((...args: any[]) => any)[]"],
+    ["string | array", "string | any[]"],
+    // Left alone: quoted words, object keys, and method names.
+    ['"array" | "function"', '"array" | "function"'],
+    [
+      "{ function: string; array?: number }",
+      "{ function: string; array?: number }",
+    ],
+    ["{ array(): void }", "{ array(): void }"],
+    ["{ array<T>(x: T): void }", "{ array<T>(x: T): void }"],
+    ["string[]", "string[]"],
+  ];
   const manifest: Manifest = {
     modules: [
       {
@@ -94,17 +133,8 @@ test("withNormalizedTypeNames rewrites lowercase type words and nothing else", (
           {
             name: "X",
             attributes: [
-              { name: "a", type: { text: "array" } },
-              { name: "b", type: { text: "array<string>" } },
-              { name: "c", type: { text: "function" } },
-              { name: "d", type: { text: "string | array" } },
-              { name: "e", type: { text: '"array" | "function"' } },
-              {
-                name: "f",
-                type: { text: "{ function: string; array?: number }" },
-              },
-              { name: "g", type: { text: "string[]" } },
-              { name: "h" },
+              ...cases.map(([text], i) => ({ name: `a${i}`, type: { text } })),
+              { name: "notype" },
             ],
             members: [{ kind: "field", name: "m", type: { text: "array" } }],
             events: [{ name: "ev", type: { text: "CustomEvent<array>" } }],
@@ -115,17 +145,10 @@ test("withNormalizedTypeNames rewrites lowercase type words and nothing else", (
   };
   const out = withNormalizedTypeNames(manifest);
   const decl = out.modules?.[0].declarations?.[0];
-  const types = decl?.attributes?.map((a) => a.type?.text);
-  assert.deepEqual(types, [
-    "any[]",
-    "Array<string>",
-    "(...args: any[]) => any",
-    "string | any[]",
-    '"array" | "function"',
-    "{ function: string; array?: number }",
-    "string[]",
-    undefined,
-  ]);
+  assert.deepEqual(
+    decl?.attributes?.map((a) => a.type?.text),
+    [...cases.map(([, expected]) => expected), undefined],
+  );
   assert.equal(decl?.members?.[0].type?.text, "any[]");
   assert.equal(decl?.events?.[0].type?.text, "CustomEvent<any[]>");
   // The input is not mutated.
@@ -190,7 +213,15 @@ test("the JSX artifact has no type errors of its own when the manifest uses arra
   );
   assert.doesNotMatch(jsx.contents, /\?: array\b|: function\b|<array>/u);
   assert.match(jsx.contents, /"?items"?\?: any\[\];/u);
-  assert.match(jsx.contents, /"?onpick"?\?: \(\.\.\.args: any\[\]\) => any;/u);
+  assert.match(
+    jsx.contents,
+    /"?onpick"?\?: \(?\(\.\.\.args: any\[\]\) => any\)?;/u,
+  );
+  // A union of a function and a string is valid TypeScript (generation used to fail on it).
+  assert.match(
+    jsx.contents,
+    /"?mixed[Ff]n"?\?: string \| \(\(\.\.\.args: any\[\]\) => any\);/u,
+  );
   assert.match(
     jsx.contents,
     /"onlisted"\?: \(e: CustomEvent<any\[\]>\) => void;/u,

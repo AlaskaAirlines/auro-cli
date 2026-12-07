@@ -351,10 +351,42 @@ function globalizeSvelteNamespace(contents: string): string {
 }
 
 /**
- * An event type name: `CustomEvent`, `CustomEvent<…>`, or a native `…Event`
- * (`Event`, `InputEvent`, …).
+ * The DOM event types a manifest may name as an event's type. A closed list, not a
+ * `…Event` pattern: a detail type that merely ends in `Event` (`PickEvent`) is a
+ * detail shape, not the event itself.
  */
-const EVENT_TYPE_NAME = /^(?:CustomEvent(?:<.+>)?|(?:[A-Z]\w*)?Event)$/u;
+const DOM_EVENT_TYPES = [
+  "Event",
+  "UIEvent",
+  "MouseEvent",
+  "PointerEvent",
+  "KeyboardEvent",
+  "FocusEvent",
+  "InputEvent",
+  "WheelEvent",
+  "TouchEvent",
+  "DragEvent",
+  "ClipboardEvent",
+  "AnimationEvent",
+  "TransitionEvent",
+  "CompositionEvent",
+  "SubmitEvent",
+  "ErrorEvent",
+  "ProgressEvent",
+  "StorageEvent",
+  "ToggleEvent",
+  "MessageEvent",
+  "PopStateEvent",
+  "HashChangeEvent",
+  "BeforeUnloadEvent",
+  "FormDataEvent",
+];
+
+/** An event type name: `CustomEvent`, `CustomEvent<…>`, or a DOM event type. */
+const EVENT_TYPE_NAME = new RegExp(
+  `^(?:CustomEvent(?:<.+>)?|${DOM_EVENT_TYPES.join("|")})$`,
+  "u",
+);
 
 /** One handler line the tool writes for a component event: `"on:name"?: (e: CustomEvent<T>) => void;`. */
 const WRAPPED_EVENT_HANDLER =

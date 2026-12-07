@@ -236,19 +236,6 @@ test("the emitted Svelte types accept a string style, the added globals and prop
   }
 });
 
-test("adaptSvelteBaseProps fails loudly when an expected BaseProps line is missing", () => {
-  const artifact = buildSvelteTypes([BUTTON], RESOLVED_TAGS).contents;
-  // Simulate an upstream change to the tool's `style` line.
-  const drifted = artifact.replace(
-    /\n {2}style\?: [^\n]*\n/u,
-    "\n  style?: unknown;\n",
-  );
-  assert.throws(
-    () => adaptSvelteBaseProps(drifted),
-    /Svelte generator no longer emits the expected line `style\?: string \| JSX\.CSSProperties;`|Svelte generator no longer emits the expected line `style\?: JSX\.CSSProperties;`/u,
-  );
-});
-
 /** Attributes the property-name aliasing must leave alone. */
 const GUARDS: ResolvedComponent = {
   pkg: "@aurodesignsystem/auro-guards",
@@ -326,21 +313,24 @@ test("property-name aliases are added only for case-only differences", () => {
   );
 });
 
+/** The Svelte tool's output, reduced to what `adaptSvelteBaseProps` reads, in the
+ * form it has after the collision override. */
+const SVELTE_TOOL_OUTPUT = [
+  "type BaseProps = {",
+  "  /** The tool already emits this one. */",
+  "  inert?: boolean;",
+  "  children?: JSX.Element;",
+  "  style?: JSX.CSSProperties;",
+  "};",
+  "type BaseEvents = {};",
+  "type CustomElements = {",
+  '  "x-y": Partial<Omit<XProps, keyof BaseProps> & BaseProps & Omit<BaseEvents, keyof XProps>>;',
+  "};",
+  "",
+].join("\n");
+
 test("adaptSvelteBaseProps skips a global the tool already emits and keeps the rest", () => {
-  const tool = [
-    "type BaseProps = {",
-    "  /** The tool already emits this one. */",
-    "  inert?: boolean;",
-    "  children?: JSX.Element;",
-    "  style?: JSX.CSSProperties;",
-    "};",
-    "type BaseEvents = {};",
-    "type CustomElements = {",
-    '  "x-y": Partial<Omit<XProps, keyof BaseProps> & BaseProps & Omit<BaseEvents, keyof XProps>>;',
-    "};",
-    "",
-  ].join("\n");
-  const result = adaptSvelteBaseProps(tool);
+  const result = adaptSvelteBaseProps(SVELTE_TOOL_OUTPUT);
   const added = result.slice(result.indexOf("type AddedGlobals"));
 
   assert.equal(
@@ -355,4 +345,82 @@ test("adaptSvelteBaseProps skips a global the tool already emits and keeps the r
     /Omit<AddedGlobals, keyof XProps> & Omit<BaseEvents, keyof XProps>/u,
     "the element type maps AddedGlobals so the component wins",
   );
+  assert.match(result, /style\?: string \| Record<string, any>;/u);
+  assert.match(result, /children\?: any;/u);
+  assert.doesNotMatch(
+    result,
+    /JSX\./u,
+    "no dependency on a global JSX namespace",
+  );
+});
+
+test("adaptSvelteBaseProps fails loudly when the tool's output drifts", () => {
+  // Baseline: the unmodified input adapts cleanly, so each throw below is caused by
+  // its mutation and by nothing else.
+  assert.doesNotThrow(() => adaptSvelteBaseProps(SVELTE_TOOL_OUTPUT));
+  assert.throws(
+    () =>
+      adaptSvelteBaseProps(
+        SVELTE_TOOL_OUTPUT.replace("  style?: JSX.CSSProperties;\n", ""),
+      ),
+    /no longer emits the expected line `style\?: JSX\.CSSProperties;`/u,
+  );
+  assert.throws(
+    () =>
+      adaptSvelteBaseProps(
+        SVELTE_TOOL_OUTPUT.replace("  children?: JSX.Element;\n", ""),
+      ),
+    /no longer emits the expected line `children\?: JSX\.Element;`/u,
+  );
+  assert.throws(
+    () =>
+      adaptSvelteBaseProps(
+        SVELTE_TOOL_OUTPUT.replace(
+          "keyof BaseProps> & BaseProps &",
+          "keyof BaseProps> & Other &",
+        ),
+      ),
+    /element types in the form/u,
+  );
+});
+
+/** A detail shape whose name merely ends in "Event" is a detail, not the event. */
+const LOOKALIKE: ResolvedComponent = {
+  pkg: "@aurodesignsystem/auro-lookalike",
+  version: "1.0.0",
+  tagName: "auro-lookalike",
+  importPath: "@aurodesignsystem/auro-lookalike",
+  isMonorepo: false,
+  declaration: {
+    kind: "class",
+    name: "AuroLookalike",
+    tagName: "auro-lookalike",
+    customElement: true,
+    description: "Events whose detail type name ends in Event.",
+    superclass: { name: "LitElement" },
+    attributes: [],
+    slots: [],
+    events: [
+      {
+        name: "pick",
+        description: "A detail shape.",
+        type: { text: "PickEvent" },
+      },
+      {
+        name: "real",
+        description: "A DOM event.",
+        type: { text: "MouseEvent" },
+      },
+    ],
+  },
+};
+
+test("an event type is the event itself only when it names a DOM event type", () => {
+  const tags = new Map([["auro-lookalike", "myapp-lookalike"]]);
+  const contents = buildSvelteTypes([LOOKALIKE], tags).contents;
+  assert.match(
+    contents,
+    /"on:pick"\?: \(e: CustomEvent<PickEvent>\) => void;/u,
+  );
+  assert.match(contents, /"on:real"\?: \(e: MouseEvent\) => void;/u);
 });

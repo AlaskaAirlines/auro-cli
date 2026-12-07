@@ -261,16 +261,18 @@ export function buildManifest(
 /**
  * Rewrite the lowercase JS type words real manifests use as TypeScript type
  * names: `array` → `any[]` (`array<T>` → `Array<T>`) and `function` →
- * `(...args: any[]) => any`. The JSX and Svelte tools paste a manifest's
+ * `((...args: any[]) => any)`, parenthesized so it stays valid in a union or an
+ * array type. The JSX and Svelte tools paste a manifest's
  * `type.text` into the generated file verbatim, so `array` became
  * `Cannot find name 'array'` (14 times for the formkit manifest) and `function`
  * likewise. Quoted strings (`"array" | "list"`) and object keys named `array` or
- * `function` are left alone. Applied to the JSX and Svelte manifests only: the
+ * `function`, and method names (`array(): void`, `array<T>(x: T): void`), are
+ * left alone. Applied to the JSX and Svelte manifests only: the
  * HTML target shows the type as documentation, and the component build already
  * repairs unparseable types in its own self-check.
  */
 const LOWERCASE_TYPE_WORD =
-  /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|\b(array)(?=\s*<)|\b(array|function)\b(?!\s*\??:)/g;
+  /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|\b(array)(?=\s*<(?:[^<>()]|<[^<>]*>)*>(?!\s*\())|\b(array|function)\b(?!\s*(?:\?\s*)?[:(<])/g;
 
 function fixTypeText(text: string): string {
   return text.replace(
@@ -282,7 +284,10 @@ function fixTypeText(text: string): string {
       if (arrayGeneric) {
         return "Array";
       }
-      return word === "array" ? "any[]" : "(...args: any[]) => any";
+      // The function type is parenthesized: unparenthesized it is a syntax error
+      // in a union (`string | function`) and swallows what follows it
+      // (`function | null`, `function[]`).
+      return word === "array" ? "any[]" : "((...args: any[]) => any)";
     },
   );
 }
@@ -826,7 +831,9 @@ function declareAddedGlobals(
  * Correct the JSX tool's global attribute types so valid framework usage
  * type-checks. Run it on the tool's output; it does not need
  * {@link injectGlobalAttributes} first (the component build calls it alone).
- * Every change is additive or loosening:
+ * Every change is additive or loosening, except in a React project: its event
+ * handlers now take React's own types, so a handler annotated with the native DOM
+ * type (`(e: MouseEvent) => …`) is rejected there and `React.MouseEvent` is accepted.
  *
  * 1. Rewrite the mistyped `BaseProps` members ({@link JSX_BASE_PROP_FIXES}),
  *    most visibly `ref`, which rejected a React `useRef()` object.
@@ -843,8 +850,9 @@ function declareAddedGlobals(
  * 4. Make the element map generic over its event types, and point the React
  *    modules at React's own handler types ({@link REACT_MODULES_EXTENDS}).
  *
- * Throws when an expected line, the `BaseProps` block, or the expected
- * `Partial<…>` element types are missing, for the same reason as
+ * Throws when an expected line, the `BaseProps` block, the expected
+ * `Partial<…>` element types, the `CustomElements` / `CustomElementsSolidJs` maps,
+ * or the React and global `JSX` module augmentations are missing, for the same reason as
  * {@link injectGlobalAttributes}: a silent no-op would ship types that reject
  * valid markup.
  *
@@ -883,7 +891,8 @@ export function adaptJsxBaseProps(contents: string): string {
 /**
  * Make the tool's `CustomElements` map generic over the event types
  * (`CustomElementsOf<E>`, with `CustomElements = CustomElementsOf<BaseEvents>`)
- * and make the three React modules extend it with React's own handler types.
+ * and make the three React modules extend it with React's own handler types. A
+ * package whose elements have no tag names has an empty map, which is valid.
  * `CustomElementsSolidJs` and every other framework are unchanged.
  */
 function parameterizeEventTypes(contents: string): string {
@@ -907,7 +916,7 @@ function parameterizeEventTypes(contents: string): string {
       swapped += 1;
       return "& E>;";
     });
-  if (entries === 0 || swapped !== entries) {
+  if (swapped !== entries) {
     throw baseDrift(
       "JSX",
       "element types ending in `& BaseEvents>` in the `CustomElements` map",
