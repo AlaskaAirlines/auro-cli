@@ -89,6 +89,20 @@ const EVENTS: ResolvedComponent = {
     events: [
       { name: "plain", description: "No declared type." },
       {
+        name: "auroMenu-loadingChange",
+        description: "A long typed detail, so prettier wraps the signature.",
+        type: {
+          text: "CustomEvent<{ loading: boolean; hasLoadingPlaceholder: boolean }>",
+        },
+      },
+      {
+        name: "longShape",
+        description: "A long plain detail shape, also wrapped.",
+        type: {
+          text: "{ aVeryLongPropertyName: string; anotherVeryLongPropertyName: number; yetAnotherVeryLongPropertyName: boolean }",
+        },
+      },
+      {
         name: "evt",
         description: "Typed as CustomEvent.",
         type: { text: "CustomEvent" },
@@ -173,6 +187,13 @@ export const shaped: Events["on:shaped"] = (e) => { const id: string = e.detail.
 export const typed: Events["on:typed"] = (e) => { const n: number = e.detail.n; void n; };
 // @ts-expect-error the detail's n is a number
 export const typedBad: Events["on:typed"] = (e) => { const t: string = e.detail.n; void t; };
+// A long signature, which prettier wraps over several lines, still gets its Svelte 5
+// property form, and an event typed as an event is normalized in that form too.
+export const wrapped4: Events["on:auroMenu-loadingChange"] = (e) => { const loading: boolean = e.detail.loading; void loading; };
+export const wrapped5: Events["onauroMenu-loadingChange"] = (e) => { const loading: boolean = e.detail.loading; void loading; };
+// @ts-expect-error the detail is the shape, not an event
+export const wrappedBad: Events["onauroMenu-loadingChange"] = (e) => { const t: string = e.detail.type; void t; };
+export const longShape: Events["onlongShape"] = (e) => { const n: string = e.detail.aVeryLongPropertyName; void n; };
 // The Svelte 5 property form has the same type.
 export const property: Events["onevt"] = (e) => { void e.detail.anything; };
 
