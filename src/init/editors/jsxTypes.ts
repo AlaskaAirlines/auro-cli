@@ -53,6 +53,7 @@ import {
   ensureTrailingNewline,
   importPathsByClass,
   injectGlobalAttributes,
+  withNormalizedTypeNames,
   withTempDir,
 } from "#init/editors/manifest.js";
 import type { ResolvedComponent } from "#init/resolver.js";
@@ -66,7 +67,7 @@ export function buildJsxTypes(
   resolvedTags: ReadonlyMap<string, string>,
 ): EditorArtifact {
   // Canonical tags — the swap happens through `tagFormatter`, not the manifest.
-  const manifest = buildManifest(components);
+  const manifest = withNormalizedTypeNames(buildManifest(components));
   const importPaths = importPathsByClass(components);
 
   const contents = withTempDir((outdir) =>
