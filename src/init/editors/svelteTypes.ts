@@ -166,11 +166,14 @@ const NATIVE_DOM_EVENTS = `
  * For each emitted `"on:NAME"?: <handler>;` line, emit an additional sibling
  * `"onNAME"?: <handler>;` carrying the identical `CustomEvent` signature, so both
  * the Svelte 4 directive and the Svelte 5 property form resolve against the same
- * event type. The `on` + verbatim-name convention matches what the JSX tool
- * already emits. Components with no events produce no matches and pass through
+ * event type. A long signature is wrapped over several lines by prettier, so the
+ * match crosses lines: matching only one line left such an event (for example
+ * `auroMenu-loadingChange`) without its Svelte 5 property form. The `on` +
+ * verbatim-name convention matches what the JSX tool already emits. Components with no events produce no matches and pass through
  * unchanged, so this is a safe no-op when there is nothing to augment.
  */
-const SVELTE4_EVENT_HANDLER = /^([ \t]*)"on:([^"]+)"(\?:.*=> void;)$/gmu;
+const SVELTE4_EVENT_HANDLER =
+  /^([ \t]*)"on:([^"]+)"(\?:(?:(?!\n[ \t]*["/])[\s\S])*?=> void;)$/gmu;
 
 function addSvelte5EventHandlers(contents: string): string {
   return contents.replace(
@@ -388,9 +391,15 @@ const EVENT_TYPE_NAME = new RegExp(
   "u",
 );
 
-/** One handler line the tool writes for a component event: `"on:name"?: (e: CustomEvent<T>) => void;`. */
+/**
+ * One handler entry the tool writes for a component event:
+ * `"on:name"?: (e: CustomEvent<T>) => void;`. A long one is wrapped by prettier
+ * over several lines (`(` newline `e: …,` newline `) => void;`), so the match
+ * crosses lines. The lookahead stops it at the next entry or comment, so one match
+ * never swallows its neighbour.
+ */
 const WRAPPED_EVENT_HANDLER =
-  /^(\s*"on:?[^"]+"\?: )\(e: CustomEvent<(.+)>\) => void;$/u;
+  /^([ \t]*"on:?[^"]+"\?: )\(\s*e: CustomEvent<((?:(?!\n[ \t]*["/])[\s\S])*?)>,?\s*\) => void;$/gmu;
 
 /**
  * Correct the event handler types the tool writes for component events. It wraps
@@ -412,22 +421,19 @@ const WRAPPED_EVENT_HANDLER =
  * lacks that event's fields.
  */
 function normalizeEventTypes(contents: string): string {
-  return contents
-    .split("\n")
-    .map((line) => {
-      const match = WRAPPED_EVENT_HANDLER.exec(line);
-      if (!match) {
-        return line;
-      }
-      const [, head, inner] = match;
-      if (inner === "never") {
+  return contents.replace(
+    WRAPPED_EVENT_HANDLER,
+    (match: string, head: string, inner: string) => {
+      // A wrapped entry may spread its type over several lines.
+      const type = inner.replace(/\s+/gu, " ").trim();
+      if (type === "never") {
         return `${head}(e: CustomEvent<any>) => void;`;
       }
-      return EVENT_TYPE_NAME.test(inner)
-        ? `${head}(e: ${inner}) => void;`
-        : line;
-    })
-    .join("\n");
+      return EVENT_TYPE_NAME.test(type)
+        ? `${head}(e: ${type}) => void;`
+        : match;
+    },
+  );
 }
 
 /**
