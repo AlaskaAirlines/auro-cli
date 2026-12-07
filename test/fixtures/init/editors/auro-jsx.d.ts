@@ -29,6 +29,18 @@ export type ScopedElements<
 
 
 
+/**
+ * `Partial<T>` that also accepts an explicit `undefined` for each member, so
+ * `prop={undefined}` still compiles under `exactOptionalPropertyTypes`.
+ */
+type Loose<T> = { [K in keyof T]?: T[K] | undefined };
+
+/**
+ * `BaseEvents` with each handler replaced by the framework's own type for the
+ * same name, where `D` declares it; unchanged when `D` is `any`.
+ */
+type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, Extract<keyof BaseEvents, keyof D>> & Omit<BaseEvents, keyof D>;
+
 type BaseProps<T extends HTMLElement> = {
   /** Identifies the currently active descendant of a composite widget. */
   "aria-activedescendant"?: string;
@@ -158,7 +170,7 @@ type BaseProps<T extends HTMLElement> = {
   /** A unique identifier for the element. */
   id?: string;
   /** Keys tell React which array item each component corresponds to */
-  key?: string | number;
+  key?: string | number | bigint | null;
   /** Specifies the language of the element. */
   lang?: string;
   /** Defines the element's semantic role for accessibility APIs. */
@@ -166,7 +178,7 @@ type BaseProps<T extends HTMLElement> = {
   /** Contains a space-separated list of the part names of the element. Part names allows CSS to select and style specific elements in a shadow tree via the ::part pseudo-element. */
   part?: string;
   /** Use the ref attribute with a variable to assign a DOM element to the variable once the element is rendered. */
-  ref?: T | ((e: T) => void) | { current: T | null } | { current: HTMLElement | null } | null;
+  ref?: T | ((e: T) => void) | { current: T | null } | { current: HTMLElement | null } | { value: Element | undefined } | null;
   /** Adds a reference for a custom element slot */
   slot?: string;
   /** Prop for setting inline styles */
@@ -184,6 +196,13 @@ type BaseProps<T extends HTMLElement> = {
   /** Specifies the action to be performed on a popover element being controlled by a control element. */
   popovertargetaction?: "show" | "hide" | "toggle";
 
+} ;
+
+/**
+ * Globals the generator omits, mapped apart from `BaseProps` so a component's own
+ * declaration of the same name wins.
+ */
+type AddedGlobals = {
   /** Keyboard shortcut hint for activating or focusing the element. */
   accessKey?: string;
   /** Keyboard shortcut hint for activating or focusing the element. */
@@ -224,7 +243,7 @@ type BaseProps<T extends HTMLElement> = {
   suppressHydrationWarning?: boolean;
   /** Sets the element's light-DOM HTML (React). The value is not sanitized. */
   dangerouslySetInnerHTML?: { __html: string | object };
-} ;
+};
 
 type BaseEvents = {
 
@@ -396,7 +415,7 @@ export type AuroInputSolidJsProps = {
   textContent?: string | number;
 }
 
-  export type CustomElements = {
+  export type CustomElementsOf<E> = {
 
 
   /**
@@ -432,7 +451,7 @@ export type AuroInputSolidJsProps = {
  * - `loader`: The loading indicator.
  * - `text`: The button label text.
   */
-    "myapp-button": Partial<Omit<AuroButtonProps, keyof BaseProps<AuroButton>> & BaseProps<AuroButton> & BaseEvents>;
+    "myapp-button": Loose<Omit<AuroButtonProps, keyof BaseProps<AuroButton>> & BaseProps<AuroButton> & Omit<AddedGlobals, keyof AuroButtonProps> & E>;
 
 
   /**
@@ -450,10 +469,12 @@ export type AuroInputSolidJsProps = {
  * 
  * - `label`: The field label.
   */
-    "legacy-input": Partial<Omit<AuroInputProps, keyof BaseProps<AuroInput>> & BaseProps<AuroInput> & BaseEvents>;
+    "legacy-input": Loose<Omit<AuroInputProps, keyof BaseProps<AuroInput>> & BaseProps<AuroInput> & Omit<AddedGlobals, keyof AuroInputProps> & E>;
   }
 
-  export type CustomElementsSolidJs = {
+export type CustomElements = CustomElementsOf<BaseEvents>;
+
+export type CustomElementsSolidJs = {
 
 
   /**
@@ -489,7 +510,7 @@ export type AuroInputSolidJsProps = {
  * - `loader`: The loading indicator.
  * - `text`: The button label text.
   */
-    "myapp-button": Partial<Omit<AuroButtonProps & AuroButtonSolidJsProps, keyof BaseProps<AuroButton>> & BaseProps<AuroButton> & BaseEvents>;
+    "myapp-button": Loose<Omit<AuroButtonProps & AuroButtonSolidJsProps, keyof BaseProps<AuroButton>> & BaseProps<AuroButton> & Omit<AddedGlobals, keyof (AuroButtonProps & AuroButtonSolidJsProps)> & BaseEvents>;
 
 
   /**
@@ -507,7 +528,7 @@ export type AuroInputSolidJsProps = {
  * 
  * - `label`: The field label.
   */
-    "legacy-input": Partial<Omit<AuroInputProps & AuroInputSolidJsProps, keyof BaseProps<AuroInput>> & BaseProps<AuroInput> & BaseEvents>;
+    "legacy-input": Loose<Omit<AuroInputProps & AuroInputSolidJsProps, keyof BaseProps<AuroInput>> & BaseProps<AuroInput> & Omit<AddedGlobals, keyof (AuroInputProps & AuroInputSolidJsProps)> & BaseEvents>;
   }
 
 export type CustomCssProperties = {
@@ -517,21 +538,24 @@ export type CustomCssProperties = {
 
 declare module 'react' {
   namespace JSX {
-    interface IntrinsicElements extends CustomElements {}
+    // @ts-ignore -- React's types exist only in a React project
+    interface IntrinsicElements extends CustomElementsOf<EventsFrom<import("react").DOMAttributes<HTMLElement>>> {}
   }
   export interface CSSProperties extends CustomCssProperties {}
 }
 
 declare module 'react/jsx-runtime' {
   namespace JSX {
-    interface IntrinsicElements extends CustomElements {}
+    // @ts-ignore -- React's types exist only in a React project
+    interface IntrinsicElements extends CustomElementsOf<EventsFrom<import("react").DOMAttributes<HTMLElement>>> {}
   }
   export interface CSSProperties extends CustomCssProperties {}
 }
 
 declare module 'react/jsx-dev-runtime' {
   namespace JSX {
-    interface IntrinsicElements extends CustomElements {}
+    // @ts-ignore -- React's types exist only in a React project
+    interface IntrinsicElements extends CustomElementsOf<EventsFrom<import("react").DOMAttributes<HTMLElement>>> {}
   }
   export interface CSSProperties extends CustomCssProperties {}
 }
@@ -580,7 +604,8 @@ declare module "solid-js" {
 
 declare global {
   namespace JSX {
-    interface IntrinsicElements extends CustomElements {}
+    // @ts-ignore -- React's types exist only in a React project
+    interface IntrinsicElements extends CustomElementsOf<EventsFrom<import("react").DOMAttributes<HTMLElement>>> {}
   }
   export interface CSSProperties extends CustomCssProperties {}
 }
