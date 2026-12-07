@@ -20,10 +20,15 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { test } from "node:test";
+import { generateJsxTypes } from "@wc-toolkit/jsx-types";
 import { buildJsxTypes } from "../src/init/editors/jsxTypes.ts";
 import {
   adaptJsxBaseProps,
   buildManifest,
+  importPathsByClass,
+  injectGlobalAttributes,
+  withNormalizedTypeNames,
+  withTempDir,
 } from "../src/init/editors/manifest.ts";
 import type { ResolvedComponent } from "../src/init/resolver.ts";
 import { buildFrameworkTypes } from "../src/scripts/build/frameworkTypes.ts";
@@ -331,13 +336,87 @@ test("the emitted JSX types accept explicit undefined for optional props under e
   });
 });
 
-test("adaptJsxBaseProps fails loudly when an expected BaseProps line is missing", () => {
-  const artifact = buildJsxTypes([BUTTON], RESOLVED_TAGS).contents;
-  // Simulate an upstream change to the tool's `ref` line.
-  const drifted = artifact.replace(/\n {2}ref\?: [^\n]*\n/u, "\n  ref?: T;\n");
+/** The JSX tool's output exactly as `buildJsxTypes` feeds it to `adaptJsxBaseProps`:
+ * before the adaptation, so a mutation of it is the only thing a drift test changes. */
+function rawJsxOutput(): string {
+  const manifest = withNormalizedTypeNames(buildManifest([BUTTON]));
+  const importPaths = importPathsByClass([BUTTON]);
+  const contents = withTempDir((outdir) =>
+    generateJsxTypes(
+      manifest as unknown as Parameters<typeof generateJsxTypes>[0],
+      {
+        outdir,
+        fileName: "auro-jsx.d.ts",
+        tagFormatter: (tagName) => RESOLVED_TAGS.get(tagName) ?? tagName,
+        componentTypePath: (name) => importPaths.get(name) ?? name,
+        useCemTypes: true,
+        includeDefaultDOMEvents: true,
+      },
+    ),
+  );
+  assert.equal(typeof contents, "string");
+  return injectGlobalAttributes(contents as string, { svelteGlobals: false });
+}
+
+test("adaptJsxBaseProps accepts the tool's raw output and fails loudly when it drifts", () => {
+  const raw = rawJsxOutput();
+  // Baseline: the unmodified raw output adapts cleanly, so each throw below is
+  // caused by its mutation and by nothing else.
+  assert.doesNotThrow(() => adaptJsxBaseProps(raw));
+
+  const ref = /\n {2}ref\?: [^\n]*\n/u;
+  assert.match(raw, ref, "the tool still emits the ref line this test mutates");
   assert.throws(
-    () => adaptJsxBaseProps(drifted),
+    () => adaptJsxBaseProps(raw.replace(ref, "\n  ref?: T;\n")),
     /no longer emits the expected line `ref\?: T \| \(\(e: T\) => void\);`/u,
+  );
+  assert.throws(
+    () =>
+      adaptJsxBaseProps(
+        raw.replace(
+          "declare module 'react/jsx-runtime'",
+          "declare module 'react/other'",
+        ),
+      ),
+    /`react`, `react\/jsx-runtime`, `react\/jsx-dev-runtime` and global `JSX` augmentations/u,
+  );
+  assert.throws(
+    () =>
+      adaptJsxBaseProps(
+        raw.replace(
+          "export type CustomElementsSolidJs = {",
+          "export type Renamed = {",
+        ),
+      ),
+    /`CustomElements` and `CustomElementsSolidJs` type maps/u,
+  );
+});
+
+test("the component build still works for a package whose custom elements have no tag name", () => {
+  // `hasElements` in the build only checks `customElement`, so such a package reaches
+  // the adapter with an empty element map. That is valid, and used to be an error.
+  const build = buildFrameworkTypes({
+    modules: [
+      {
+        kind: "javascript-module",
+        path: "src/base.js",
+        declarations: [
+          {
+            kind: "class",
+            name: "Base",
+            customElement: true,
+            attributes: [],
+            events: [],
+          },
+        ],
+        exports: [],
+      },
+    ],
+  } as never);
+  assert.equal(typeof build, "string");
+  assert.match(
+    build ?? "",
+    /export type CustomElements = CustomElementsOf<BaseEvents>;/u,
   );
 });
 

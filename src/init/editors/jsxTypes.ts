@@ -35,8 +35,10 @@
  *
  * The tool's `BaseProps` also mistypes some globals for React (`ref` rejects a
  * `useRef()` object; `style` rejects `CSSProperties`) and omits others (`inert`,
- * `autoFocus`, …). {@link adaptJsxBaseProps} corrects and adds them, additively,
- * and maps each element so a global wins a name collision with a component prop.
+ * `autoFocus`, …). {@link adaptJsxBaseProps} corrects and adds them, and maps each
+ * element so the tool's own globals win a name collision with a component
+ * attribute while the globals it adds do not. React gets React's own event handler
+ * types; every other framework keeps the native ones.
  *
  * `generateJsxTypes` both writes a file to `outdir` and returns the source; we
  * discard the write (scratch dir) and keep the returned string.
