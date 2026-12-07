@@ -711,17 +711,20 @@ const JSX_ELEMENT_TYPE =
   /Partial<(\w+Props)((?: & \w+SolidJsProps)?) & (BaseProps<\w+>) & BaseEvents>/g;
 
 /**
- * `Partial<T>` that also accepts an explicit `undefined` for each member. The
- * tool's `Partial<…>` element types make a prop optional but not `| undefined`,
- * so under `exactOptionalPropertyTypes` a common `prop={maybeUndefined}` is
- * rejected, whereas React's own element types accept it. Declared once, just
- * before `BaseProps`, and used by every element type. Purely a loosening.
+ * `Partial<T>` that also accepts `null` and an explicit `undefined` for each
+ * member, the rule the Auro team settled on: a prop takes `null | undefined`,
+ * matching the Svelte output ({@link NULLABLE_TYPE}). The tool's `Partial<…>`
+ * element types make a prop optional but not `| undefined`, so under
+ * `exactOptionalPropertyTypes` a common `prop={maybeUndefined}` is rejected, and
+ * `null`, the usual "no value", never compiled. Declared once, just before
+ * `BaseProps`, and used by every element type. Purely a loosening.
  */
 const LOOSE_TYPE = `/**
- * \`Partial<T>\` that also accepts an explicit \`undefined\` for each member, so
- * \`prop={undefined}\` still compiles under \`exactOptionalPropertyTypes\`.
+ * \`Partial<T>\` that also accepts \`null\` and an explicit \`undefined\` for each
+ * member, so \`prop={null}\` and \`prop={undefined}\` both compile, including under
+ * \`exactOptionalPropertyTypes\`.
  */
-type Loose<T> = { [K in keyof T]?: T[K] | undefined };
+type Loose<T> = { [K in keyof T]?: T[K] | null | undefined };
 
 `;
 
@@ -846,7 +849,7 @@ function declareAddedGlobals(
  *    reject every value. The tool's own globals win (the first `Omit`), matching
  *    the Svelte generator's collision rule; the added globals do not (the second),
  *    so a component's `inputmode: string` keeps its type. `Loose` is `Partial`
- *    that also accepts an explicit `undefined` ({@link LOOSE_TYPE}).
+ *    that also accepts `null` and an explicit `undefined` ({@link LOOSE_TYPE}).
  * 4. Make the element map generic over its event types, and point the React
  *    modules at React's own handler types ({@link REACT_MODULES_EXTENDS}).
  *
@@ -998,9 +1001,27 @@ const SVELTE_ELEMENT_TYPE =
   /Partial<Omit<(\w+)Props, keyof BaseProps> & BaseProps & Omit<BaseEvents, keyof \1Props>>/g;
 
 /**
- * Correct the Svelte tool's global attribute types: let `style` take a string
- * and declare the globals it omits as `AddedGlobals`, mapped so a component's own
- * declaration of the same name wins (see {@link declareAddedGlobals}). Run it on
+ * `Partial<T>` that also accepts `null` (and an explicit `undefined`) for each
+ * member. In Svelte `null` is the normal way to say "no value": Svelte's own
+ * attribute types allow it (`id?: string | undefined | null`), and at runtime it
+ * sets the property to `null` when the element has one and removes the attribute
+ * when it does not. The tool's `Partial<…>` allowed only `undefined`, so
+ * `<auro-input error={message}>` with `message: string | null` was rejected.
+ * Declared once, just before `BaseProps`, and used by every Svelte element type.
+ */
+const NULLABLE_TYPE = `/**
+ * \`Partial<T>\` that also accepts \`null\` for each member, as Svelte's own
+ * attribute types do.
+ */
+type Nullable<T> = { [K in keyof T]?: T[K] | null | undefined };
+
+`;
+
+/**
+ * Correct the Svelte tool's global attribute types: let `style` take a string,
+ * declare the globals it omits as `AddedGlobals`, mapped so a component's own
+ * declaration of the same name wins (see {@link declareAddedGlobals}), and map each
+ * element with {@link NULLABLE_TYPE} so a prop accepts `null`. Run it on
  * the tool's output *after* the collision override has rewritten the element
  * types, since it extends that mapping. Additive, and throws on drift like
  * {@link adaptJsxBaseProps}.
@@ -1011,11 +1032,11 @@ export function adaptSvelteBaseProps(contents: string): string {
 
   const elementEntries = declared.match(/": Partial</g)?.length ?? 0;
   let rewritten = 0;
-  const result = declared.replace(
+  const mapped = declared.replace(
     SVELTE_ELEMENT_TYPE,
     (_match, props: string) => {
       rewritten += 1;
-      return `Partial<Omit<${props}Props, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof ${props}Props> & Omit<BaseEvents, keyof ${props}Props>>`;
+      return `Nullable<Omit<${props}Props, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof ${props}Props> & Omit<BaseEvents, keyof ${props}Props>>`;
     },
   );
   if (rewritten !== elementEntries) {
@@ -1024,5 +1045,10 @@ export function adaptSvelteBaseProps(contents: string): string {
       "element types in the form `Partial<Omit<NameProps, keyof BaseProps> & BaseProps & Omit<BaseEvents, keyof NameProps>>`",
     );
   }
-  return result;
+
+  const open = BASE_PROPS_OPEN.exec(mapped);
+  if (!open) {
+    throw baseDrift("Svelte", "a recognizable `type BaseProps = { … }` block");
+  }
+  return `${mapped.slice(0, open.index)}${NULLABLE_TYPE}${mapped.slice(open.index)}`;
 }

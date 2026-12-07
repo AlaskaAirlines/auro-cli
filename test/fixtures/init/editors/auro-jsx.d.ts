@@ -30,10 +30,11 @@ export type ScopedElements<
 
 
 /**
- * `Partial<T>` that also accepts an explicit `undefined` for each member, so
- * `prop={undefined}` still compiles under `exactOptionalPropertyTypes`.
+ * `Partial<T>` that also accepts `null` and an explicit `undefined` for each
+ * member, so `prop={null}` and `prop={undefined}` both compile, including under
+ * `exactOptionalPropertyTypes`.
  */
-type Loose<T> = { [K in keyof T]?: T[K] | undefined };
+type Loose<T> = { [K in keyof T]?: T[K] | null | undefined };
 
 /**
  * `BaseEvents` with each handler replaced by the framework's own type for the

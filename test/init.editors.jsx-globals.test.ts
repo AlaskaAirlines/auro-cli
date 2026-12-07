@@ -242,6 +242,7 @@ const CONSUMER_EXACT_OPTIONAL = `import type { AuroButton } from "@aurodesignsys
 declare const maybeString: string | undefined;
 declare const maybeNumber: number | undefined;
 declare const maybeBoolean: boolean | undefined;
+declare const maybeNull: string | null;
 declare const maybeVariant: "primary" | "secondary" | undefined;
 declare const maybeRef: { current: AuroButton | null } | undefined;
 
@@ -251,6 +252,9 @@ export const accepted = [
   <myapp-button variant={maybeVariant} disabled={maybeBoolean} />,
   <myapp-button id={maybeString} tabIndex={maybeNumber} aria-label={maybeString} />,
   <myapp-button inert={maybeBoolean} ref={maybeRef} />,
+  // null is accepted too: a prop takes null | undefined.
+  <myapp-button id={maybeNull} variant={null} disabled={null} />,
+  <myapp-button style={null} aria-label={null} inputmode={null} />,
 ];
 
 export const rejected = [
@@ -330,7 +334,7 @@ test("a component's own inputmode and spellcheck types win over the added global
   await compileJsxConsumer(t, CONSUMER_COLLISION);
 });
 
-test("the emitted JSX types accept explicit undefined for optional props under exactOptionalPropertyTypes", async (t) => {
+test("the emitted JSX types accept null and explicit undefined for props under exactOptionalPropertyTypes", async (t) => {
   await compileJsxConsumer(t, CONSUMER_EXACT_OPTIONAL, {
     exactOptionalPropertyTypes: true,
   });

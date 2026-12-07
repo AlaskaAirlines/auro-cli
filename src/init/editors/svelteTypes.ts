@@ -41,7 +41,7 @@
  * {@link normalizeEventTypes} (an event with no detail type is `CustomEvent<any>`,
  * not `CustomEvent<never>`; an event typed as an event is that event, not a
  * `CustomEvent` wrapping it),
- * {@link adaptSvelteBaseProps} (accept a string `style`; add the globals the
+ * {@link adaptSvelteBaseProps} (accept a string `style` and `null` on any prop; add the globals the
  * tool omits, such as `inert` and `popovertarget`, so that a component's own
  * declaration of the same name still wins), and
  * {@link globalizeSvelteNamespace} (global vs module-scoped augmentation).

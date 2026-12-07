@@ -1,3 +1,9 @@
+/**
+ * `Partial<T>` that also accepts `null` for each member, as Svelte's own
+ * attribute types do.
+ */
+type Nullable<T> = { [K in keyof T]?: T[K] | null | undefined };
+
 type BaseProps = {
   /** Defines the element's semantic role for accessibility APIs. */
   role?: string;
@@ -305,7 +311,7 @@ export type CustomElements = {
    * - **loader** - The loading indicator.
    * - **text** - The button label text.
    */
-  "myapp-button": Partial<Omit<AuroButtonProps, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof AuroButtonProps> & Omit<BaseEvents, keyof AuroButtonProps>>;
+  "myapp-button": Nullable<Omit<AuroButtonProps, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof AuroButtonProps> & Omit<BaseEvents, keyof AuroButtonProps>>;
 
   /**
    * A text input field with built-in validation.
@@ -315,7 +321,7 @@ export type CustomElements = {
    * ### **Slots:**
    *  - **label** - The field label.
    */
-  "legacy-input": Partial<Omit<AuroInputProps, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof AuroInputProps> & Omit<BaseEvents, keyof AuroInputProps>>;
+  "legacy-input": Nullable<Omit<AuroInputProps, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof AuroInputProps> & Omit<BaseEvents, keyof AuroInputProps>>;
 };
 
 declare global {

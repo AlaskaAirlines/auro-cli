@@ -176,6 +176,20 @@ export const typedBad: Events["on:typed"] = (e) => { const t: string = e.detail.
 // The Svelte 5 property form has the same type.
 export const property: Events["onevt"] = (e) => { void e.detail.anything; };
 
+// null is Svelte's way to say "no value", and Svelte's own attribute types allow it.
+// The tool's Partial allowed only undefined, so a string | null value was rejected.
+declare const maybeMessage: string | null;
+export const nullable: Button = {
+  id: maybeMessage,
+  variant: null,
+  disabled: null,
+  style: null,
+  inputmode: null,
+};
+export const nullableComponentProps: Select = { multiselect: null, multiSelect: null };
+// @ts-expect-error null does not widen the allowed values: a bogus variant is still rejected
+export const stillChecked: Button = { variant: "bogus" };
+
 // @ts-expect-error an inputmode outside the allowed keywords
 export const badInputMode: Button = { inputmode: "qwerty" };
 // @ts-expect-error a popover action outside the allowed keywords
@@ -210,6 +224,9 @@ test("the emitted Svelte types accept a string style, the added globals and prop
           noEmit: true,
           skipLibCheck: false,
           strict: false,
+          // A real Svelte project is strict about null. Without this, null is assignable
+          // to anything and the null checks below prove nothing.
+          strictNullChecks: true,
           strictFunctionTypes: true,
           target: "ES2020",
           module: "ESNext",
@@ -347,6 +364,15 @@ test("adaptSvelteBaseProps skips a global the tool already emits and keeps the r
   );
   assert.match(result, /style\?: string \| Record<string, any>;/u);
   assert.match(result, /children\?: any;/u);
+  // Every element is mapped with Nullable, which also accepts null.
+  assert.match(
+    result,
+    /type Nullable<T> = \{ \[K in keyof T\]\?: T\[K\] \| null \| undefined \};/u,
+  );
+  assert.match(
+    result,
+    /"x-y": Nullable<Omit<XProps, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof XProps>/u,
+  );
   assert.doesNotMatch(
     result,
     /JSX\./u,
