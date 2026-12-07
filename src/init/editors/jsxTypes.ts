@@ -51,8 +51,10 @@ import { JSX_TYPES_FILENAME, JSX_TYPES_PATH } from "#init/editors/layout.js";
 import {
   adaptJsxBaseProps,
   buildManifest,
+  dropUnexportedImports,
   type EditorArtifact,
   ensureTrailingNewline,
+  exportedNamesByImportPath,
   importPathsByClass,
   injectGlobalAttributes,
   withNormalizedTypeNames,
@@ -107,7 +109,15 @@ export function buildJsxTypes(
     // the ones it omits, and let globals win name collisions.
     contents: ensureTrailingNewline(
       adaptJsxBaseProps(
-        injectGlobalAttributes(contents, { svelteGlobals: false }),
+        injectGlobalAttributes(
+          // The tool imports a built-in event detail (`Element`) from the
+          // component's module, which does not export it; drop those first.
+          dropUnexportedImports(
+            contents,
+            exportedNamesByImportPath(components),
+          ),
+          { svelteGlobals: false },
+        ),
       ),
     ),
   };
