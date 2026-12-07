@@ -217,6 +217,80 @@ export function importPathsByClass(
 }
 
 /**
+ * The names each component import path can really supply: the names its
+ * declaring module exports ({@link ResolvedComponent.moduleExports}), or just the
+ * component class when the module is unknown. The input to
+ * {@link dropUnexportedImports}.
+ */
+export function exportedNamesByImportPath(
+  components: readonly ResolvedComponent[],
+): Map<string, Set<string>> {
+  const byPath = new Map<string, Set<string>>();
+  for (const component of components) {
+    const names = byPath.get(component.importPath) ?? new Set<string>();
+    for (const name of component.moduleExports ?? [
+      component.declaration.name,
+    ]) {
+      names.add(name);
+    }
+    byPath.set(component.importPath, names);
+  }
+  return byPath;
+}
+
+/** One `import type { … } from "…";` statement at the start of a line. */
+const IMPORT_TYPE_STATEMENT =
+  /^import type \{([^}]*)\} from "([^"]+)";[ \t]*\n?/gmu;
+
+/**
+ * Remove, from each `import type { … } from "path"` statement the JSX tool
+ * writes, every name the module at `path` does not export, and the whole statement
+ * when none is left.
+ *
+ * The tool imports a bare capitalized event detail, such as `Element` in
+ * `CustomEvent<Element>`, from the component's own module. That module exports
+ * the element class and little else, so the import fails (`TS2305`), resolves to
+ * `any` under `skipLibCheck`, collides when two components do it (`TS2300`), and
+ * made the `cem-check` smoke stub `Element` as a class (`TS2506` for
+ * `HTMLElement`). With the import gone, the name in the type resolves to the
+ * global type, so `event.detail` is an `Element`. A name the module does export
+ * stays imported.
+ *
+ * A path that is not in `exportedByPath`, such as a cross-package type reference
+ * the manifest points at another module, is left as written. A name that is
+ * neither exported nor a global is an unresolved name in the type text, which is
+ * still an error, but for the manifest to fix.
+ */
+export function dropUnexportedImports(
+  contents: string,
+  exportedByPath: ReadonlyMap<string, ReadonlySet<string>>,
+): string {
+  return contents.replace(
+    IMPORT_TYPE_STATEMENT,
+    (statement: string, names: string, path: string) => {
+      const exported = exportedByPath.get(path);
+      if (!exported) {
+        return statement;
+      }
+      const entries = names
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean);
+      // `A as B` is exported as `A`.
+      const kept = entries.filter((entry) =>
+        exported.has(entry.split(/\s+as\s+/u)[0].trim()),
+      );
+      if (kept.length === entries.length) {
+        return statement;
+      }
+      return kept.length > 0
+        ? `import type { ${kept.join(", ")} } from "${path}";\n`
+        : "";
+    },
+  );
+}
+
+/**
  * Assemble a Custom Elements Manifest the community tools can consume from our
  * flat `ResolvedComponent[]`: one `javascript-module` per component, its `path`
  * set to the component's `importPath` so any manifest-derived import resolves to

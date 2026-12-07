@@ -633,7 +633,8 @@ test("an event with a global detail type isn't imported from the component modul
     "utf-8",
   );
 
-  assert.match(jsx, /CustomEvent<globalThis\.Element>/);
+  // The import is dropped, so `Element` resolves to the global type.
+  assert.match(jsx, /CustomEvent<Element>/);
   assert.doesNotMatch(jsx, /import type \{[^}]*\bElement\b[^}]*\}/);
   assert.deepEqual(
     consumerErrors(
