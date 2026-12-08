@@ -178,7 +178,11 @@ test("resolveComponents grounds a duplicated tag once, first-detected package wi
 });
 
 test("resolveComponents returns empty results for no installed packages", () => {
-  assert.deepEqual(resolveComponents([]), { components: [], duplicates: [] });
+  assert.deepEqual(resolveComponents([]), {
+    components: [],
+    duplicates: [],
+    unexported: [],
+  });
 });
 
 test("resolveInstalled detects and normalises from node_modules without the network", async (t) => {
@@ -293,8 +297,8 @@ test("resolveComponents imports each class from the entry point that exports it"
   assert.deepEqual(components[2].moduleExports, ["AuroInput", "AuroInputUtil"]);
 });
 
-test("resolveComponents leaves out an element no entry point exports", () => {
-  const { components } = resolveComponents([
+test("resolveComponents leaves out an element no entry point exports, and lists it", () => {
+  const { components, unexported } = resolveComponents([
     withEntries(
       FORMKIT,
       ["auro-counter", "auro-counter-button"],
@@ -306,10 +310,15 @@ test("resolveComponents leaves out an element no entry point exports", () => {
     ["auro-counter"],
     "the internal auro-counter-button is not grounded",
   );
+  assert.deepEqual(
+    unexported,
+    [{ pkg: FORMKIT, tagNames: ["auro-counter-button"] }],
+    "the omission is reported so the command can list it",
+  );
 });
 
 test("resolveComponents keeps the fallback paths when no entry point matches any class", () => {
-  const { components } = resolveComponents([
+  const { components, unexported } = resolveComponents([
     withEntries(
       FORMKIT,
       ["auro-input", "auro-select"],
@@ -320,4 +329,5 @@ test("resolveComponents keeps the fallback paths when no entry point matches any
     components.map((c) => c.importPath),
     [`${FORMKIT}/auro-input`, `${FORMKIT}/auro-select`],
   );
+  assert.deepEqual(unexported, [], "nothing is left out on the fallback path");
 });

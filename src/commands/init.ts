@@ -444,7 +444,7 @@ export async function runInit(options: InitOptions): Promise<void> {
   }
 
   const spinner = ora("Detecting installed Auro components...").start();
-  const { components, duplicates } = await resolveInstalled();
+  const { components, duplicates, unexported } = await resolveInstalled();
 
   if (components.length === 0) {
     spinner.warn(
@@ -595,6 +595,14 @@ export async function runInit(options: InitOptions): Promise<void> {
   for (const duplicate of duplicates) {
     console.error(
       `⚠ Tag <${duplicate.tagName}> is registered by multiple installed packages: ${duplicate.packages.join(", ")}. Grounded once — verify which package you intend to use.`,
+    );
+  }
+  // Elements a package registers but none of its entry points export are left
+  // out as internal. List them, so a class the entry-point reader missed is
+  // visible instead of silently absent from the generated files.
+  for (const { pkg, tagNames } of unexported) {
+    console.error(
+      `ℹ Not grounded: ${tagNames.map((tag) => `<${tag}>`).join(", ")} from ${pkg}. No entry in its package.json "exports" exports their classes, so they are treated as internal. If you import one directly, report it as an auro init bug.`,
     );
   }
 

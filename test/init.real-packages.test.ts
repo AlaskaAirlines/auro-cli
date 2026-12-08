@@ -29,8 +29,11 @@ const REAL_PACKAGES = [
   "auro-toast",
 ];
 
-/** Install every real package and run `auro init --jsx` with a custom prefix. */
-async function initRealProject(t: TestContext): Promise<string> {
+/** Install every real package and run `auro init --jsx` with a custom prefix.
+ * Returns the project directory and a getter for what init wrote to stderr. */
+async function initRealProject(
+  t: TestContext,
+): Promise<{ cwd: string; stderr: () => string }> {
   const cwd = await tempCwd(t);
   for (const name of REAL_PACKAGES) {
     await installRealPackage(cwd, name);
@@ -42,10 +45,10 @@ async function initRealProject(t: TestContext): Promise<string> {
   t.mock.method(globalThis, "fetch", async () => {
     throw new Error("init must not hit the network");
   });
-  captureWrite(t, process.stderr);
+  const stderr = captureWrite(t, process.stderr);
 
   await runInit({ prefix: "myapp-", jsx: true, offline: true });
-  return cwd;
+  return { cwd, stderr };
 }
 
 /** Split `@scope/name/sub/path` into the package and its `exports` key. */
@@ -75,7 +78,7 @@ function installSnippets(agents: string): string[] {
 }
 
 test("every generated import path is an entry the real package exports", async (t) => {
-  const cwd = await initRealProject(t);
+  const { cwd } = await initRealProject(t);
   const agents = await readFile(path.join(cwd, "AGENTS.md"), "utf-8");
   const jsx = await readFile(
     path.join(cwd, "auro-types/auro-jsx.d.ts"),
@@ -124,7 +127,7 @@ test("every generated import path is an entry the real package exports", async (
 });
 
 test("the JSX types and AGENTS.md install snippets type-check against the real packages", async (t) => {
-  const cwd = await initRealProject(t);
+  const { cwd } = await initRealProject(t);
   const agents = await readFile(path.join(cwd, "AGENTS.md"), "utf-8");
 
   // Copy every Install snippet into a module, as an assistant would.
@@ -206,4 +209,18 @@ test("the JSX types and AGENTS.md install snippets type-check against the real p
     [],
     "no imported name is a global DOM type",
   );
+});
+
+test("the elements a real package registers but does not export are listed, not silently dropped", async (t) => {
+  const { cwd, stderr } = await initRealProject(t);
+  const lines = stderr()
+    .split("\n")
+    .filter((line) => line.startsWith("ℹ Not grounded:"));
+  // formkit 6.1 registers these internal elements without exporting their
+  // classes; every other vendored package exports all of its elements.
+  assert.deepEqual(lines, [
+    `ℹ Not grounded: <auro-bibtemplate>, <auro-counter-button>, <auro-counter-wrapper>, <auro-formkit-calendar-cell>, <auro-formkit-calendar-month>, <auro-formkit-calendar> from @aurodesignsystem/auro-formkit. No entry in its package.json "exports" exports their classes, so they are treated as internal. If you import one directly, report it as an auro init bug.`,
+  ]);
+  const agents = await readFile(path.join(cwd, "AGENTS.md"), "utf-8");
+  assert.doesNotMatch(agents, /auro-bibtemplate/u);
 });

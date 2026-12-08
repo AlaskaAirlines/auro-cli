@@ -91,3 +91,169 @@ test("never reads a declaration outside the package directory", async (t) => {
   });
   assert.deepEqual(readPackageEntryPoints(dir), []);
 });
+
+/**
+ * The `exports` and declaration shapes that decide which classes an entry point
+ * exports. A class the reader misses here is left out of the generated files
+ * (see `unexported` in the resolver), so each branch is pinned down.
+ */
+const ENTRY_POINT_CASES: {
+  name: string;
+  files: Record<string, string | object>;
+  expected: [string, string[]][];
+}[] = [
+  {
+    name: "a bare string exports map is the root",
+    files: {
+      "package.json": { name: "pkg", exports: "./dist/index.js" },
+      "dist/index.d.ts": "export declare class AuroRoot {}\n",
+    },
+    expected: [[".", ["AuroRoot"]]],
+  },
+  {
+    name: "a bare condition object is the root",
+    files: {
+      "package.json": { name: "pkg", exports: { import: "./dist/index.js" } },
+      "dist/index.d.ts": "export declare class AuroRoot {}\n",
+    },
+    expected: [[".", ["AuroRoot"]]],
+  },
+  {
+    name: "an array target uses its first entry with declarations",
+    files: {
+      "package.json": {
+        name: "pkg",
+        exports: { ".": ["./missing.js", "./dist/index.js"] },
+      },
+      "dist/index.d.ts": "export declare class AuroArray {}\n",
+    },
+    expected: [[".", ["AuroArray"]]],
+  },
+  {
+    name: "nested conditions are followed to a types target",
+    files: {
+      "package.json": {
+        name: "pkg",
+        exports: {
+          ".": { node: { import: { types: "./types/node.d.ts" } } },
+        },
+      },
+      "types/node.d.ts": "export declare class AuroNested {}\n",
+    },
+    expected: [[".", ["AuroNested"]]],
+  },
+  {
+    name: "an .mjs target is typed by its .d.mts sibling",
+    files: {
+      "package.json": { name: "pkg", exports: { ".": "./dist/index.mjs" } },
+      "dist/index.d.mts": "export declare class AuroEsm {}\n",
+    },
+    expected: [[".", ["AuroEsm"]]],
+  },
+  {
+    name: "an extensionless target falls back to its index.d.ts",
+    files: {
+      "package.json": { name: "pkg", exports: { "./x": "./dist/x" } },
+      "dist/x/index.d.ts": "export declare class AuroDir {}\n",
+    },
+    expected: [["./x", ["AuroDir"]]],
+  },
+  {
+    name: "a renamed export is listed under its exported name",
+    files: {
+      "package.json": { name: "pkg", exports: { ".": "./index.js" } },
+      "index.d.ts": [
+        "declare class AuroTabWCA {}",
+        "export { AuroTabWCA as AuroTab };",
+        "",
+      ].join("\n"),
+    },
+    expected: [[".", ["AuroTab"]]],
+  },
+  {
+    name: "type-only exports and every declaration kind are listed",
+    files: {
+      "package.json": { name: "pkg", exports: { ".": "./index.js" } },
+      "index.d.ts": [
+        'export type { AuroTypeOnly } from "./other.js";',
+        "export declare function auroFn(): void;",
+        "export declare enum AuroEnum { A }",
+        "export interface AuroInterface {}",
+        "export type AuroAlias = string;",
+        "export declare namespace AuroNs {}",
+        "export declare const a: number, b: number;",
+        "",
+      ].join("\n"),
+    },
+    expected: [
+      [
+        ".",
+        [
+          "AuroAlias",
+          "AuroEnum",
+          "AuroInterface",
+          "AuroNs",
+          "AuroTypeOnly",
+          "a",
+          "auroFn",
+          "b",
+        ],
+      ],
+    ],
+  },
+  {
+    name: "a bare-specifier export * is not followed",
+    files: {
+      "package.json": { name: "pkg", exports: { ".": "./index.js" } },
+      "index.d.ts": [
+        'export * from "other-pkg";',
+        "export declare class AuroOwn {}",
+        "",
+      ].join("\n"),
+    },
+    expected: [[".", ["AuroOwn"]]],
+  },
+  {
+    name: "with no exports map, typings is used when types is absent",
+    files: {
+      "package.json": { name: "pkg", typings: "lib/t.d.ts" },
+      "lib/t.d.ts": "export declare class AuroTypings {}\n",
+    },
+    expected: [[".", ["AuroTypings"]]],
+  },
+  {
+    name: "with no exports map or types, the declaration beside main is used",
+    files: {
+      "package.json": { name: "pkg", main: "lib/main.js" },
+      "lib/main.d.ts": "export declare class AuroMain {}\n",
+    },
+    expected: [[".", ["AuroMain"]]],
+  },
+  {
+    name: "with no exports map, types, or main, index.d.ts is used",
+    files: {
+      "package.json": { name: "pkg" },
+      "index.d.ts": "export declare class AuroIndex {}\n",
+    },
+    expected: [[".", ["AuroIndex"]]],
+  },
+  {
+    name: "a root with no declaration file has no entry point",
+    files: {
+      "package.json": { name: "pkg", exports: { ".": "./dist/index.js" } },
+      "dist/index.js": "export class AuroUntyped {}\n",
+    },
+    expected: [],
+  },
+];
+
+for (const { name, files, expected } of ENTRY_POINT_CASES) {
+  test(`entry points: ${name}`, async (t) => {
+    const dir = await tempCwd(t);
+    await writeTree(dir, files);
+    assert.deepEqual(
+      readPackageEntryPoints(dir)?.map((e) => [e.subpath, [...e.names].sort()]),
+      expected,
+    );
+  });
+}

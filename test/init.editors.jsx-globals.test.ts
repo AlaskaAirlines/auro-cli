@@ -85,7 +85,9 @@ const FIELD: ResolvedComponent = {
       },
     ],
     slots: [],
-    events: [],
+    // Shares its name with a React event React never calls on a custom element
+    // (`onToggle`), as auro-dialog's does.
+    events: [{ name: "toggle", description: "Fired when the field toggles." }],
   },
 };
 
@@ -97,7 +99,8 @@ const TAGS = new Map([...RESOLVED_TAGS, ["auro-field", "myapp-field"]]);
 /** A stand-in for the parts of React's types the generated file reaches through
  * `import("react")`: `DOMAttributes<T>`, whose handlers are React's synthetic
  * event types (a `MouseEvent` that is not the DOM's, and a bivariant handler).
- * Without it the import is unresolved and the element types collapse. */
+ * Without it the import is unresolved and the element types collapse. It declares
+ * `onToggle` as React 19 does; React 18 declares it only for `<details>`. */
 const REACT_STUB = `export interface SyntheticEvent<T = Element, E = Event> {
   currentTarget: EventTarget & T;
   nativeEvent: E;
@@ -113,9 +116,19 @@ export interface KeyboardEvent<T = Element> extends SyntheticEvent<T, globalThis
   key: string;
 }
 export type EventHandler<E extends SyntheticEvent<any>> = { bivarianceHack(event: E): void }["bivarianceHack"];
+export interface ToggleEvent<T = Element> extends SyntheticEvent<T> {
+  newState: "open" | "closed";
+}
 export interface DOMAttributes<T> {
+  children?: unknown;
   onClick?: EventHandler<MouseEvent<T>> | undefined;
   onKeyDown?: EventHandler<KeyboardEvent<T>> | undefined;
+  onPointerDown?: EventHandler<MouseEvent<T>> | undefined;
+  onScroll?: EventHandler<SyntheticEvent<T>> | undefined;
+  onLoad?: EventHandler<SyntheticEvent<T>> | undefined;
+  onLoadCapture?: EventHandler<SyntheticEvent<T>> | undefined;
+  onToggle?: EventHandler<ToggleEvent<T>> | undefined;
+  onToggleCapture?: EventHandler<ToggleEvent<T>> | undefined;
 }
 `;
 
@@ -216,17 +229,46 @@ export const rejected = [
 `;
 
 /** A component's own declaration of a name the added globals also type wins, so
- * a `string` forwarded to `inputmode` / `spellcheck` still compiles. */
+ * a `string` forwarded to `inputmode` / `spellcheck` still compiles. A component
+ * event named like a React event keeps its own lowercase prop, the one React 19
+ * attaches as a listener on a custom element. React's camelCase handler for an
+ * event it does not delegate (`onToggle`) never runs there, so it is rejected;
+ * its capture form (`onToggleCapture`) runs, so it is kept. */
 const CONSUMER_COLLISION = `declare const text: string;
+declare const onClose: () => void;
 
 export const accepted = [
   // As auro-input declares them: plain strings.
   <myapp-field inputmode={text} spellcheck={text} autofocus />,
   // The React spelling is not a component attribute, so it keeps its keywords.
   <myapp-field inputMode="numeric" />,
+  // A delegated React handler the tool's BaseEvents lacks is kept, with React's
+  // type, and so is onScroll, which React listens for on any element.
+  <myapp-field onPointerDown={(e) => void e.clientX} />,
+  <myapp-field onScroll={onClose} />,
+  // The component's own event props are kept.
+  <myapp-field ontoggle={onClose} />,
+  <myapp-field ontoggle={(e: Event) => void e.type} />,
+  <myapp-button onclick={onClose} />,
+  // The capture form of an undelegated handler runs, through React's root
+  // capture listener, and keeps React's type.
+  <myapp-field onToggleCapture={(e) => void e.newState} />,
+  <myapp-field onLoadCapture={onClose} />,
 ];
 
 export const rejected = [
+  // @ts-expect-error React never calls onToggle on a custom element
+  <myapp-field onToggle={onClose} />,
+  // @ts-expect-error React never calls onToggle on a custom element
+  <myapp-button onToggle={onClose} />,
+  // @ts-expect-error nor onCancel, which React 18 declares only for <dialog>
+  <myapp-field onCancel={onClose} />,
+  // @ts-expect-error nor onLoad, which the tool's BaseEvents declares
+  <myapp-field onLoad={onClose} />,
+  // @ts-expect-error only React's on* handlers are taken, not its other attributes
+  <myapp-field open />,
+  // @ts-expect-error the component's event prop keeps its native event type
+  <myapp-field ontoggle={(e: KeyboardEvent) => void e.key} />,
   // @ts-expect-error the component's own type is string, not number
   <myapp-field inputmode={1} />,
   // @ts-expect-error the React-spelled global still rejects a non-keyword
@@ -468,10 +510,41 @@ test("React modules use React's own handler types; every other framework keeps t
     jsx,
     /export type CustomElements = CustomElementsOf<BaseEvents>;/u,
   );
+  // React's non-delegated event handlers, which never run on a custom element.
+  const unfired = jsx.match(/type UnfiredHandlers = ([^;]*);/u)?.[1];
+  for (const name of [
+    "onToggle",
+    "onBeforeToggle",
+    "onCancel",
+    "onClose",
+    "onLoad",
+    "onError",
+    "onPlay",
+  ]) {
+    assert.ok(unfired?.includes(`"${name}"`), `${name} is unfired`);
+  }
+  for (const name of ["onScroll", "onScrollEnd", "onClick"]) {
+    assert.ok(!unfired?.includes(`"${name}"`), `${name} fires`);
+  }
   // Native handlers when the framework's attributes are unavailable (any).
   assert.match(
     jsx,
-    /type EventsFrom<D> = 0 extends 1 & D \? BaseEvents : Pick<D, Extract<keyof BaseEvents, keyof D>> & Omit<BaseEvents, keyof D>;/u,
+    /type HandlersOf<D> = 0 extends 1 & D \? never : Exclude<Extract<keyof D, `on\$\{string\}`>, UnfiredHandlers>;/u,
+  );
+  // Every other React handler is kept, not only those in the tool's BaseEvents list.
+  assert.match(
+    jsx,
+    /type EventsFrom<D> = 0 extends 1 & D \? BaseEvents : Pick<D, HandlersOf<D>> & Omit<BaseEvents, keyof D \| UnfiredHandlers>;/u,
+  );
+  assert.match(
+    jsx,
+    /\/\/ @ts-ignore[^\n]*\ntype ReactAttributes = import\("react"\)\.DOMAttributes<HTMLElement>;/u,
+  );
+  // The component's lowercase event props are kept: React 19 attaches a listener
+  // for them on a custom element.
+  assert.match(
+    jsx,
+    /type CustomElementsFrom<D> = CustomElementsOf<EventsFrom<D>>;/u,
   );
 
   // The three React modules and the global JSX block point at React's DOMAttributes.
@@ -488,7 +561,7 @@ test("React modules use React's own handler types; every other framework keeps t
   for (const block of reactBlocks ?? []) {
     assert.match(
       block,
-      /interface IntrinsicElements extends CustomElementsOf<EventsFrom<import\("react"\)\.DOMAttributes<HTMLElement>>> \{\}/u,
+      /interface IntrinsicElements extends CustomElementsFrom<ReactAttributes> \{\}/u,
     );
     assert.match(
       block,
