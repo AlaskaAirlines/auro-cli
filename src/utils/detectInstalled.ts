@@ -1,9 +1,15 @@
+import path from "node:path";
+import process from "node:process";
 import { AURO_COMPONENT_PACKAGES } from "#static/auroComponents.js";
 import type { Manifest } from "#utils/cem.js";
 import {
   fetchManifest,
   type ManifestFetchResult,
 } from "#utils/fetchManifest.js";
+import {
+  type PackageEntryPoint,
+  readPackageEntryPoints,
+} from "#utils/packageEntryPoints.js";
 
 /** A component package resolved from the current project's `node_modules`. */
 export interface InstalledComponent {
@@ -13,6 +19,12 @@ export interface InstalledComponent {
   version: string;
   /** The package's parsed `custom-elements.json`. */
   manifest: Manifest;
+  /**
+   * The package's public entry points (its `exports` subpaths) and the names
+   * each one's type declarations export. The resolver imports each component
+   * from one of these. Absent when the package's `package.json` wasn't read.
+   */
+  entryPoints?: PackageEntryPoint[];
 }
 
 /**
@@ -41,7 +53,8 @@ export function installedFromOutcomes(
 
 /**
  * Detect which Auro component packages are installed in the current directory's
- * `node_modules`, capturing each one's installed version and manifest. Local
+ * `node_modules`, capturing each one's installed version, manifest, and public
+ * entry points (see {@link readPackageEntryPoints}). Local
  * reads only — never hits the network — so the result reflects exactly what the
  * project has installed (the version-pinned set `auro init` grounds against).
  * Defaults to the curated candidate list; pass an explicit set to scope the scan.
@@ -52,5 +65,11 @@ export async function detectInstalled(
   const outcomes = await Promise.all(
     packages.map((pkg) => fetchManifest(pkg, { allowNetwork: false })),
   );
-  return installedFromOutcomes(outcomes);
+  const modulesRoot = path.join(process.cwd(), "node_modules");
+  return installedFromOutcomes(outcomes).map((component) => ({
+    ...component,
+    entryPoints: readPackageEntryPoints(
+      path.join(modulesRoot, ...component.pkg.split("/")),
+    ),
+  }));
 }

@@ -12,6 +12,7 @@ import {
   detectInstalled,
   type InstalledComponent,
 } from "#utils/detectInstalled.js";
+import type { PackageEntryPoint } from "#utils/packageEntryPoints.js";
 
 /** One installed Auro custom element, normalised for grounding-file generation. */
 export interface ResolvedComponent {
@@ -32,17 +33,21 @@ export interface ResolvedComponent {
   /** The element's Custom Elements Manifest declaration (its full API surface). */
   declaration: CemDeclaration;
   /**
-   * The module specifier to import this component from: the package root for a
-   * standalone package (`@aurodesignsystem/auro-button`), or the per-component
-   * subpath export for a multi-component package
-   * (`@aurodesignsystem/auro-formkit/auro-input`).
+   * The module specifier to import this component's class from: an entry in the
+   * package's `exports` map whose type declarations export the class, such as
+   * `@aurodesignsystem/auro-formkit/auro-checkbox/class` for both
+   * `auro-checkbox` and `auro-checkbox-group`, or `@aurodesignsystem/auro-icon/class`
+   * for `auro-alaska`. When the package's entry points are unknown it falls back
+   * to the package root for a standalone package, or `<pkg>/<tag>` for a
+   * multi-component package.
    */
   importPath: string;
   /** True when {@link pkg} ships more than one registered element. */
   isMonorepo: boolean;
   /**
-   * The names the module that declares this element exports (the manifest module's
-   * `js` exports, such as `AuroMenu`). The JSX generator imports an event's detail
+   * The names {@link importPath} exports: the entry point's declared exports when
+   * the package's entry points are known, else the manifest module's `js`
+   * exports (such as `AuroMenu`). The JSX generator imports an event's detail
    * type from the component's module, so a built-in such as `Element` in
    * `CustomEvent<Element>` is imported from a module that does not export it;
    * `dropUnexportedImports` uses this list to drop those. Absent for a component
@@ -113,16 +118,49 @@ function moduleExportsByElement(
 }
 
 /**
+ * The `exports` subpath to import `className` from: an entry whose type
+ * declarations export it. A `…/class` entry wins, since it exports the class
+ * without registering any tag; then the package root; then the shortest subpath,
+ * so the choice is deterministic. Undefined when no entry exports the class.
+ */
+export function entryPointFor(
+  entryPoints: readonly PackageEntryPoint[],
+  className: string,
+): PackageEntryPoint | undefined {
+  const rank = (entry: PackageEntryPoint): number => {
+    if (entry.subpath === "./class" || entry.subpath.endsWith("/class")) {
+      return 0;
+    }
+    return entry.subpath === "." ? 1 : 2;
+  };
+  return entryPoints
+    .filter((entry) => entry.names.includes(className))
+    .sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        a.subpath.length - b.subpath.length ||
+        a.subpath.localeCompare(b.subpath),
+    )[0];
+}
+
+/** The module specifier for an `exports` subpath of `pkg`. */
+function specifierFor(pkg: string, subpath: string): string {
+  return subpath === "." ? pkg : `${pkg}/${subpath.replace(/^\.\//u, "")}`;
+}
+
+/**
  * Normalise the installed packages into a flat component list, deriving each
  * component's import specifier and flagging any tag registered by more than one
  * package. Pure and side-effect-free — the network/fs work is done upstream by
  * {@link detectInstalled} — so it can be unit-tested against synthetic manifests.
  *
  * A package is treated as multi-component ("monorepo") when its manifest registers
- * more than one element; each of those components imports via its subpath export
- * (`<pkg>/<tag>`, e.g. `@aurodesignsystem/auro-formkit/auro-input`), while a
- * standalone package imports from its root. The subpath segment is the component's
- * canonical bare `auro-*` tag, which matches Auro's per-component export names.
+ * more than one element. Each component imports from the package entry point that
+ * exports its class ({@link entryPointFor}); an element no entry point exports is
+ * internal and is left out, as long as some other class in the package matched.
+ * When the package's entry points are unknown, or none exports any of its
+ * classes, a standalone package imports from its root and a multi-component
+ * package from `<pkg>/<tag>`.
  *
  * A tag registered by more than one installed package (the legacy standalone vs
  * `auro-formkit` monorepo overlap) is **grounded once** — the first-detected
@@ -140,14 +178,30 @@ export function resolveComponents(
   // Tags already emitted to `components`, so a duplicate tag is grounded once.
   const grounded = new Set<string>();
 
-  for (const { pkg, version, manifest } of installed) {
+  for (const { pkg, version, manifest, entryPoints } of installed) {
     const elements = registeredElements(manifest);
     // The import shape is per-package: >1 registered element means the package
     // ships per-component subpath exports (an aggregated monorepo CEM).
     const isMonorepo = elements.length > 1;
     const exportsOf = moduleExportsByElement(manifest);
+    const entries = new Map(
+      elements.map((declaration) => [
+        declaration,
+        entryPoints ? entryPointFor(entryPoints, declaration.name) : undefined,
+      ]),
+    );
+    // When the package's entry points export some of its classes but not this
+    // one, the element is internal (such as formkit 6.1's `auro-bibtemplate`,
+    // which a parent registers): no consumer can import or register it, so it is
+    // not grounded. A package none of whose classes match keeps the fallback
+    // paths, so declarations this module can't read never hide a component.
+    const hasPublicEntries = [...entries.values()].some(Boolean);
     for (const declaration of elements) {
       const tagName = declaration.tagName as string;
+      const entry = entries.get(declaration);
+      if (hasPublicEntries && !entry) {
+        continue;
+      }
 
       // Record every package that registers this tag (for the dedupe warning),
       // before deciding whether to ground it.
@@ -172,9 +226,13 @@ export function resolveComponents(
         version,
         tagName,
         declaration,
-        importPath: isMonorepo ? `${pkg}/${tagName}` : pkg,
+        importPath: entry
+          ? specifierFor(pkg, entry.subpath)
+          : isMonorepo
+            ? `${pkg}/${tagName}`
+            : pkg,
         isMonorepo,
-        moduleExports: exportsOf.get(declaration),
+        moduleExports: entry ? entry.names : exportsOf.get(declaration),
       });
     }
   }

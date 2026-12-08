@@ -140,14 +140,14 @@ test("a component with no resolved tag falls back to its bare auro-* tag", () =>
 
 test("JSX routes class imports through the resolved importPath", () => {
   const jsx = buildJsxTypes(COMPONENTS, RESOLVED_TAGS).contents;
-  // Standalone → package root; monorepo → per-component subpath export.
+  // Each class is imported from exactly the importPath it was resolved to.
   assert.match(
     jsx,
-    /import type \{ AuroButton \} from "@aurodesignsystem\/auro-button"/u,
+    /import type \{ AuroButton \} from "@aurodesignsystem\/auro-button";/u,
   );
   assert.match(
     jsx,
-    /import type \{ AuroInput \} from "@aurodesignsystem\/auro-formkit\/auro-input"/u,
+    /import type \{ AuroInput \} from "@aurodesignsystem\/auro-formkit\/auro-input\/class";/u,
   );
 });
 

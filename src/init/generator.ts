@@ -48,10 +48,11 @@ function displayTag(
 
 /**
  * Render one component's fenced grounding block: a resolved-tag header, the
- * prefix/subpath-aware install + register snippet, and the shared API body. The
- * import line uses the component's `importPath` (package root for a standalone,
- * subpath export for a monorepo component); the register line uses the resolved
- * tag so an assistant copies the exact call this project expects.
+ * install + register snippet, and the shared API body. The import line binds the
+ * component class from its `importPath` (the package entry point that exports
+ * it), so the register line that follows compiles as written; the register line
+ * uses the resolved tag so an assistant copies the exact call this project
+ * expects.
  */
 function componentBlock(component: ResolvedComponent, tag: string): string {
   const { pkg, importPath, declaration: decl } = component;
@@ -70,7 +71,7 @@ function componentBlock(component: ResolvedComponent, tag: string): string {
   lines.push("");
   lines.push("Install:");
   lines.push(`  npm i ${pkg}`);
-  lines.push(`  import "${importPath}";`);
+  lines.push(`  import { ${decl.name} } from "${importPath}";`);
   lines.push(`  ${decl.name}.register('${tag}');`);
 
   lines.push(...apiBodyLines(decl));
