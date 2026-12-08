@@ -49,10 +49,11 @@ function displayTag(
 /**
  * Render one component's fenced grounding block: a resolved-tag header, the
  * install + register snippet, and the shared API body. The import line binds the
- * component class from its `importPath` (the package entry point that exports
- * it), so the register line that follows compiles as written; the register line
- * uses the resolved tag so an assistant copies the exact call this project
- * expects.
+ * component class from its `importPath`. When an entry point exports the class,
+ * that is the entry point, so the register line that follows compiles as
+ * written; in the fallback cases (the package root or `<pkg>/<tag>`) nothing
+ * checks that the path exports the class. The register line uses the resolved
+ * tag so an assistant copies the exact call this project expects.
  */
 function componentBlock(component: ResolvedComponent, tag: string): string {
   const { pkg, importPath, declaration: decl } = component;

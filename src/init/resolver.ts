@@ -37,21 +37,22 @@ export interface ResolvedComponent {
    * package's `exports` map whose type declarations export the class, such as
    * `@aurodesignsystem/auro-formkit/auro-checkbox/class` for both
    * `auro-checkbox` and `auro-checkbox-group`, or `@aurodesignsystem/auro-icon/class`
-   * for `auro-alaska`. When the package's entry points are unknown it falls back
-   * to the package root for a standalone package, or `<pkg>/<tag>` for a
-   * multi-component package.
+   * for `auro-alaska`. When the package's entry points are unknown, or none of
+   * them exports any of the package's classes, it falls back to the package root
+   * for a standalone package, or `<pkg>/<tag>` for a multi-component package.
    */
   importPath: string;
   /** True when {@link pkg} ships more than one registered element. */
   isMonorepo: boolean;
   /**
-   * The names {@link importPath} exports: the entry point's declared exports when
-   * the package's entry points are known, else the manifest module's `js`
-   * exports (such as `AuroMenu`). The JSX generator imports an event's detail
-   * type from the component's module, so a built-in such as `Element` in
-   * `CustomEvent<Element>` is imported from a module that does not export it;
-   * `dropUnexportedImports` uses this list to drop those. Absent for a component
-   * built without a manifest module, which falls back to its class name.
+   * The names {@link importPath} is taken to export: the entry point's declared
+   * exports when an entry point exports the component's class, else the manifest
+   * module's `js` exports (such as `AuroMenu`), which nothing checks against
+   * `importPath`. The JSX generator imports an event's detail type from
+   * `importPath`, so a built-in such as `Element` in `CustomEvent<Element>` is
+   * imported from a module that doesn't export it; `dropUnexportedImports` uses
+   * this list to drop those. Absent when no entry point exports the class and
+   * the manifest module has no `exports` list; the class name is used instead.
    */
   moduleExports?: readonly string[];
 }
@@ -62,6 +63,17 @@ export interface DuplicateTag {
   tagName: string;
   /** The installed packages that all register {@link tagName}, in resolve order. */
   packages: string[];
+}
+
+/**
+ * The registered elements of one package that none of its entry points export,
+ * so they were not grounded.
+ */
+export interface UnexportedElements {
+  /** The installed package that registers {@link tagNames}. */
+  pkg: string;
+  /** The canonical bare `auro-*` tags left out, in manifest order. */
+  tagNames: string[];
 }
 
 /** The normalised component set plus any cross-package tag conflicts. */
@@ -76,6 +88,13 @@ export interface ResolveResult {
    * vs monorepo overlap the generator warns on (never silently drops).
    */
   duplicates: DuplicateTag[];
+  /**
+   * Per package, the registered elements left out because no entry point
+   * exports their class. Usually internal elements (formkit's
+   * `auro-bibtemplate`), but a class the entry-point reader missed lands here
+   * too, so the command lists them instead of dropping them silently.
+   */
+  unexported: UnexportedElements[];
 }
 
 /**
@@ -157,7 +176,8 @@ function specifierFor(pkg: string, subpath: string): string {
  * A package is treated as multi-component ("monorepo") when its manifest registers
  * more than one element. Each component imports from the package entry point that
  * exports its class ({@link entryPointFor}); an element no entry point exports is
- * internal and is left out, as long as some other class in the package matched.
+ * taken to be internal and is left out, as long as some other class in the
+ * package matched. Each one left out is listed in `unexported`.
  * When the package's entry points are unknown, or none exports any of its
  * classes, a standalone package imports from its root and a multi-component
  * package from `<pkg>/<tag>`.
@@ -177,6 +197,7 @@ export function resolveComponents(
   const owningPackages = new Map<string, string[]>();
   // Tags already emitted to `components`, so a duplicate tag is grounded once.
   const grounded = new Set<string>();
+  const unexported: UnexportedElements[] = [];
 
   for (const { pkg, version, manifest, entryPoints } of installed) {
     const elements = registeredElements(manifest);
@@ -191,15 +212,20 @@ export function resolveComponents(
       ]),
     );
     // When the package's entry points export some of its classes but not this
-    // one, the element is internal (such as formkit 6.1's `auro-bibtemplate`,
-    // which a parent registers): no consumer can import or register it, so it is
-    // not grounded. A package none of whose classes match keeps the fallback
-    // paths, so declarations this module can't read never hide a component.
+    // one, the element is taken to be internal (such as formkit 6.1's
+    // `auro-bibtemplate`, which a parent registers): no consumer can import or
+    // register it, so it is not grounded. The same happens when the reader
+    // misses the class (a bare-specifier `export *`, a `typesVersions` redirect,
+    // a class exported under another name), so each one is reported in
+    // `unexported`. A package none of whose classes match keeps the fallback
+    // paths, so a package whose declarations can't be read loses no component.
     const hasPublicEntries = [...entries.values()].some(Boolean);
+    const leftOut: string[] = [];
     for (const declaration of elements) {
       const tagName = declaration.tagName as string;
       const entry = entries.get(declaration);
       if (hasPublicEntries && !entry) {
+        leftOut.push(tagName);
         continue;
       }
 
@@ -235,6 +261,9 @@ export function resolveComponents(
         moduleExports: entry ? entry.names : exportsOf.get(declaration),
       });
     }
+    if (leftOut.length > 0) {
+      unexported.push({ pkg, tagNames: leftOut });
+    }
   }
 
   const duplicates: DuplicateTag[] = [];
@@ -244,7 +273,7 @@ export function resolveComponents(
     }
   }
 
-  return { components, duplicates };
+  return { components, duplicates, unexported };
 }
 
 /**

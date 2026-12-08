@@ -813,19 +813,75 @@ type Loose<T> = { [K in keyof T]?: T[K] | null | undefined };
 `;
 
 /**
- * The native event handlers of `BaseEvents` with each one replaced by a
- * framework's own type for the same name. `D` is that framework's attribute
- * interface (React's `DOMAttributes<HTMLElement>`): `onClick` becomes
- * `MouseEventHandler`, `onChange` becomes `FormEventHandler`, and so on. A
- * handler `D` does not declare keeps its native type. When `D` is `any` (the
- * framework is not installed) every handler keeps its native type. It takes `D`
- * as a type parameter so the file itself never names a framework.
+ * The event types for a framework whose attribute interface is `D` (React's
+ * `ReactAttributes`, see {@link REACT_ATTRIBUTES_TYPE}). It takes `D` as a type
+ * parameter so the file itself never names a framework; when `D` is `any` (the
+ * framework is not installed) everything falls back to the native handlers.
+ *
+ * - `UnfiredHandlers`: the handlers of React's non-delegated events, which React
+ *   never calls on a custom element (see below).
+ * - `HandlersOf<D>`: every `on*` handler `D` declares, except those. Their
+ *   `Capture` forms are kept.
+ * - `EventsFrom<D>`: those handlers with `D`'s own types (`onClick` becomes
+ *   `MouseEventHandler`, and so on), plus the native `BaseEvents` handlers `D`
+ *   does not declare. Every handler `D` declares is kept, not only those in the
+ *   tool's `BaseEvents` list, which lacks some (`onPointerDown`).
+ * - `CustomElementsFrom<D>`: the element map with those events.
+ *
+ * React listens for most events once, at the root, and calls every matching
+ * handler as the event bubbles there. It does not delegate the events in
+ * `UnfiredHandlers` (`toggle`, `cancel`, `close`, `load`, `error`, `invalid`, and
+ * the media events). It listens for those only on the built-in elements that
+ * fire them (`<details>`, `<dialog>`, `<img>`, `<video>`, form controls), so on a
+ * custom element their handler never runs, in React 18 or 19. Accepting
+ * `onToggle` there would hide a dead prop, so it is a type error. `onScroll` and
+ * `onScrollEnd` are not in the list, since React listens for them on any
+ * element. The `Capture` forms (`onToggleCapture`) do run: React adds a
+ * capture-phase root listener for every event it supports, delegated or not, so
+ * they stay typed. A component event also keeps its own lowercase prop
+ * (`ontoggle`, typed with the event's detail): React 19 adds it as a listener on
+ * a custom element, while React 18 drops it.
  */
 const EVENTS_FROM_TYPE = `/**
- * \`BaseEvents\` with each handler replaced by the framework's own type for the
- * same name, where \`D\` declares it; unchanged when \`D\` is \`any\`.
+ * Handlers React declares but never calls on a custom element: it listens for
+ * these events only on the built-in elements that fire them (\`<details>\`,
+ * \`<dialog>\`, \`<img>\`, \`<video>\`, form controls). Their \`Capture\` forms do
+ * run. For a component event such as \`toggle\`, use \`onToggleCapture\` (React 18
+ * and 19) or the component's lowercase prop (\`ontoggle\`, React 19).
  */
-type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, Extract<keyof BaseEvents, keyof D>> & Omit<BaseEvents, keyof D>;
+type UnfiredHandlers = "onAbort" | "onBeforeToggle" | "onCancel" | "onCanPlay" | "onCanPlayThrough" | "onClose" | "onDurationChange" | "onEmptied" | "onEncrypted" | "onEnded" | "onError" | "onInvalid" | "onLoad" | "onLoadedData" | "onLoadedMetadata" | "onLoadStart" | "onPause" | "onPlay" | "onPlaying" | "onProgress" | "onRateChange" | "onResize" | "onSeeked" | "onSeeking" | "onStalled" | "onSuspend" | "onTimeUpdate" | "onToggle" | "onVolumeChange" | "onWaiting";
+
+/**
+ * The \`on*\` handler names \`D\` declares, except \`UnfiredHandlers\` (their
+ * \`Capture\` forms are kept); none when \`D\` is \`any\`.
+ */
+type HandlersOf<D> = 0 extends 1 & D ? never : Exclude<Extract<keyof D, \`on\${string}\`>, UnfiredHandlers>;
+
+/**
+ * Every handler in \`HandlersOf<D>\`, with \`D\`'s own type, plus the \`BaseEvents\`
+ * handlers \`D\` does not declare; just \`BaseEvents\` when \`D\` is \`any\`.
+ */
+type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<BaseEvents, keyof D | UnfiredHandlers>;
+
+/**
+ * The element map with \`D\`'s handlers. A component's own event props
+ * (\`ontoggle\`) are kept.
+ */
+type CustomElementsFrom<D> = CustomElementsOf<EventsFrom<D>>;
+
+`;
+
+/**
+ * React's attribute interface for the handlers the React modules take: only its
+ * `on*` members are used (see {@link EVENTS_FROM_TYPE}). Declared once, behind
+ * the same ignore directive as the React modules, and `any` (so the native
+ * handlers) where React is not installed.
+ */
+const REACT_ATTRIBUTES_TYPE = `/**
+ * React's event handler attributes.
+ */
+// @ts-ignore -- React's types exist only in a React project
+type ReactAttributes = import("react").DOMAttributes<HTMLElement>;
 
 `;
 
@@ -834,16 +890,18 @@ type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, Extract<keyof BaseEv
  * custom element receives a synthetic `React.MouseEvent`, not a native
  * `MouseEvent`, so a handler annotated `(e: React.MouseEvent) => …` is the right
  * code, and the shared native-event types rejected it. The three React modules
- * the tool augments therefore use `CustomElementsOf<EventsFrom<DOMAttributes>>`
- * (React's own handler types) while every other framework keeps
+ * the tool augments therefore use `CustomElementsFrom<ReactAttributes>` (React's
+ * own handler types, see {@link REACT_ATTRIBUTES_TYPE}) while every other framework keeps
  * `CustomElements`, which is `CustomElementsOf<BaseEvents>`. The global `JSX`
  * block gets the same type: React 18's `JSX.IntrinsicElements` also extends the
  * global one, and two bases that type the same tag differently are an error
  * ("cannot simultaneously extend").
  *
- * `import("react")` is only resolvable in a React project. The `@ts-expect-error`
- * keeps the file type-checking everywhere else (the component build checks its
- * output without React installed), where the types simply fall back to `any`.
+ * `import("react")` is only resolvable in a React project. The ignore directive
+ * on each such line keeps the file type-checking everywhere else (the component
+ * build checks its output without React installed), where the types simply fall
+ * back to `any`. It is not an expect-error directive, which would itself fail in
+ * a React project, where the import resolves.
  */
 const REACT_MODULES_EXTENDS =
   /(declare (?:module '(?:react|react\/jsx-runtime|react\/jsx-dev-runtime)'|global) \{\n\s*namespace JSX \{\n)(\s*)interface IntrinsicElements extends CustomElements \{\}/g;
@@ -972,13 +1030,14 @@ export function adaptJsxBaseProps(contents: string): string {
   if (!open) {
     throw baseDrift("JSX", "a recognizable `type BaseProps = { … }` block");
   }
-  return `${result.slice(0, open.index)}${LOOSE_TYPE}${EVENTS_FROM_TYPE}${result.slice(open.index)}`;
+  return `${result.slice(0, open.index)}${LOOSE_TYPE}${EVENTS_FROM_TYPE}${REACT_ATTRIBUTES_TYPE}${result.slice(open.index)}`;
 }
 
 /**
  * Make the tool's `CustomElements` map generic over the event types
  * (`CustomElementsOf<E>`, with `CustomElements = CustomElementsOf<BaseEvents>`)
- * and make the three React modules extend it with React's own handler types. A
+ * and make the three React modules extend it with React's own handler types
+ * (`CustomElementsFrom<ReactAttributes>`, see {@link EVENTS_FROM_TYPE}). A
  * package whose elements have no tag names has an empty map, which is valid.
  * `CustomElementsSolidJs` and every other framework are unchanged.
  */
@@ -1017,7 +1076,7 @@ function parameterizeEventTypes(contents: string): string {
     REACT_MODULES_EXTENDS,
     (_match, head: string, indent: string) => {
       reactModules += 1;
-      return `${head}${indent}// @ts-ignore -- React's types exist only in a React project\n${indent}interface IntrinsicElements extends CustomElementsOf<EventsFrom<import("react").DOMAttributes<HTMLElement>>> {}`;
+      return `${head}${indent}// @ts-ignore -- React's types exist only in a React project\n${indent}interface IntrinsicElements extends CustomElementsFrom<ReactAttributes> {}`;
     },
   );
   if (reactModules !== 4) {

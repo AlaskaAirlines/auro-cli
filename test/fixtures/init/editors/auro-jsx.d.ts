@@ -37,10 +37,37 @@ export type ScopedElements<
 type Loose<T> = { [K in keyof T]?: T[K] | null | undefined };
 
 /**
- * `BaseEvents` with each handler replaced by the framework's own type for the
- * same name, where `D` declares it; unchanged when `D` is `any`.
+ * Handlers React declares but never calls on a custom element: it listens for
+ * these events only on the built-in elements that fire them (`<details>`,
+ * `<dialog>`, `<img>`, `<video>`, form controls). Their `Capture` forms do
+ * run. For a component event such as `toggle`, use `onToggleCapture` (React 18
+ * and 19) or the component's lowercase prop (`ontoggle`, React 19).
  */
-type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, Extract<keyof BaseEvents, keyof D>> & Omit<BaseEvents, keyof D>;
+type UnfiredHandlers = "onAbort" | "onBeforeToggle" | "onCancel" | "onCanPlay" | "onCanPlayThrough" | "onClose" | "onDurationChange" | "onEmptied" | "onEncrypted" | "onEnded" | "onError" | "onInvalid" | "onLoad" | "onLoadedData" | "onLoadedMetadata" | "onLoadStart" | "onPause" | "onPlay" | "onPlaying" | "onProgress" | "onRateChange" | "onResize" | "onSeeked" | "onSeeking" | "onStalled" | "onSuspend" | "onTimeUpdate" | "onToggle" | "onVolumeChange" | "onWaiting";
+
+/**
+ * The `on*` handler names `D` declares, except `UnfiredHandlers` (their
+ * `Capture` forms are kept); none when `D` is `any`.
+ */
+type HandlersOf<D> = 0 extends 1 & D ? never : Exclude<Extract<keyof D, `on${string}`>, UnfiredHandlers>;
+
+/**
+ * Every handler in `HandlersOf<D>`, with `D`'s own type, plus the `BaseEvents`
+ * handlers `D` does not declare; just `BaseEvents` when `D` is `any`.
+ */
+type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<BaseEvents, keyof D | UnfiredHandlers>;
+
+/**
+ * The element map with `D`'s handlers. A component's own event props
+ * (`ontoggle`) are kept.
+ */
+type CustomElementsFrom<D> = CustomElementsOf<EventsFrom<D>>;
+
+/**
+ * React's event handler attributes.
+ */
+// @ts-ignore -- React's types exist only in a React project
+type ReactAttributes = import("react").DOMAttributes<HTMLElement>;
 
 type BaseProps<T> = {
   /** Identifies the currently active descendant of a composite widget. */
@@ -540,7 +567,7 @@ export type CustomCssProperties = {
 declare module 'react' {
   namespace JSX {
     // @ts-ignore -- React's types exist only in a React project
-    interface IntrinsicElements extends CustomElementsOf<EventsFrom<import("react").DOMAttributes<HTMLElement>>> {}
+    interface IntrinsicElements extends CustomElementsFrom<ReactAttributes> {}
   }
   export interface CSSProperties extends CustomCssProperties {}
 }
@@ -548,7 +575,7 @@ declare module 'react' {
 declare module 'react/jsx-runtime' {
   namespace JSX {
     // @ts-ignore -- React's types exist only in a React project
-    interface IntrinsicElements extends CustomElementsOf<EventsFrom<import("react").DOMAttributes<HTMLElement>>> {}
+    interface IntrinsicElements extends CustomElementsFrom<ReactAttributes> {}
   }
   export interface CSSProperties extends CustomCssProperties {}
 }
@@ -556,7 +583,7 @@ declare module 'react/jsx-runtime' {
 declare module 'react/jsx-dev-runtime' {
   namespace JSX {
     // @ts-ignore -- React's types exist only in a React project
-    interface IntrinsicElements extends CustomElementsOf<EventsFrom<import("react").DOMAttributes<HTMLElement>>> {}
+    interface IntrinsicElements extends CustomElementsFrom<ReactAttributes> {}
   }
   export interface CSSProperties extends CustomCssProperties {}
 }
@@ -606,7 +633,7 @@ declare module "solid-js" {
 declare global {
   namespace JSX {
     // @ts-ignore -- React's types exist only in a React project
-    interface IntrinsicElements extends CustomElementsOf<EventsFrom<import("react").DOMAttributes<HTMLElement>>> {}
+    interface IntrinsicElements extends CustomElementsFrom<ReactAttributes> {}
   }
   export interface CSSProperties extends CustomCssProperties {}
 }
