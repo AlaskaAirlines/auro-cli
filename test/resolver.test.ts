@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import process from "node:process";
 import { test } from "node:test";
-import { resolveComponents, resolveInstalled } from "../src/init/resolver.ts";
+import {
+  entryPointFor,
+  resolveComponents,
+  resolveInstalled,
+} from "../src/init/resolver.ts";
 import type { Manifest } from "../src/utils/cem.ts";
 import type { InstalledComponent } from "../src/utils/detectInstalled.ts";
+import type { PackageEntryPoint } from "../src/utils/packageEntryPoints.ts";
 import { elementManifest, installLocalPackage, tempCwd } from "./support.ts";
 
 const BUTTON = "@aurodesignsystem/auro-button";
@@ -212,4 +217,107 @@ test("resolveInstalled detects and normalises from node_modules without the netw
     [BUTTON, `${FORMKIT}/auro-input`, `${FORMKIT}/auro-select`],
   );
   assert.deepEqual(duplicates, [], "no overlapping tags here");
+});
+
+// ---------------------------------------------------------------------------
+// Entry points (AB#1694330): import from what the package really exports
+// ---------------------------------------------------------------------------
+
+/** A multi-component package whose `exports` entries export the given classes. */
+const withEntries = (
+  pkg: string,
+  tags: string[],
+  entryPoints: PackageEntryPoint[],
+): InstalledComponent => ({
+  ...installed(pkg, "1.0.0", manifestWith(tags)),
+  entryPoints,
+});
+
+test("entryPointFor prefers a /class entry, then the root, then the shortest", () => {
+  const entries: PackageEntryPoint[] = [
+    { subpath: "./auro-icon/deep", names: ["AuroIcon"] },
+    { subpath: ".", names: ["AuroIcon"] },
+    { subpath: "./class", names: ["AuroIcon"] },
+    { subpath: "./other", names: ["AuroOther"] },
+  ];
+  assert.equal(entryPointFor(entries, "AuroIcon")?.subpath, "./class");
+  assert.equal(
+    entryPointFor(entries.slice(0, 2), "AuroIcon")?.subpath,
+    ".",
+    "root wins over a longer subpath",
+  );
+  assert.equal(entryPointFor(entries, "AuroMissing"), undefined);
+});
+
+test("resolveComponents imports each class from the entry point that exports it", () => {
+  const { components } = resolveComponents([
+    withEntries(
+      FORMKIT,
+      ["auro-checkbox", "auro-checkbox-group", "auro-input"],
+      [
+        { subpath: "./auro-checkbox", names: [] },
+        {
+          subpath: "./auro-checkbox/class",
+          names: ["AuroCheckbox", "AuroCheckboxGroup"],
+        },
+        {
+          subpath: "./auro-input/class",
+          names: ["AuroInput", "AuroInputUtil"],
+        },
+      ],
+    ),
+    withEntries(
+      "@aurodesignsystem/auro-icon",
+      ["auro-icon", "auro-alaska"],
+      [
+        { subpath: ".", names: ["AuroAlaska", "AuroIcon", "CustomElements"] },
+        {
+          subpath: "./class",
+          names: ["AuroAlaska", "AuroIcon", "CustomElements"],
+        },
+      ],
+    ),
+  ]);
+
+  assert.deepEqual(
+    components.map((c) => [c.tagName, c.importPath]),
+    [
+      ["auro-checkbox", `${FORMKIT}/auro-checkbox/class`],
+      ["auro-checkbox-group", `${FORMKIT}/auro-checkbox/class`],
+      ["auro-input", `${FORMKIT}/auro-input/class`],
+      ["auro-icon", "@aurodesignsystem/auro-icon/class"],
+      ["auro-alaska", "@aurodesignsystem/auro-icon/class"],
+    ],
+  );
+  // The import path's own exports drive `dropUnexportedImports`.
+  assert.deepEqual(components[2].moduleExports, ["AuroInput", "AuroInputUtil"]);
+});
+
+test("resolveComponents leaves out an element no entry point exports", () => {
+  const { components } = resolveComponents([
+    withEntries(
+      FORMKIT,
+      ["auro-counter", "auro-counter-button"],
+      [{ subpath: "./auro-counter/class", names: ["AuroCounter"] }],
+    ),
+  ]);
+  assert.deepEqual(
+    components.map((c) => c.tagName),
+    ["auro-counter"],
+    "the internal auro-counter-button is not grounded",
+  );
+});
+
+test("resolveComponents keeps the fallback paths when no entry point matches any class", () => {
+  const { components } = resolveComponents([
+    withEntries(
+      FORMKIT,
+      ["auro-input", "auro-select"],
+      [{ subpath: ".", names: ["somethingElse"] }],
+    ),
+  ]);
+  assert.deepEqual(
+    components.map((c) => c.importPath),
+    [`${FORMKIT}/auro-input`, `${FORMKIT}/auro-select`],
+  );
 });

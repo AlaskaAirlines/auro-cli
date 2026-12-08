@@ -70,8 +70,8 @@ test("writes AGENTS.md, CLAUDE.md and config for the real installed components",
   assert.match(agents, /<myapp-input>/u, "monorepo tag is prefixed");
   assert.match(
     agents,
-    /import "@aurodesignsystem\/auro-formkit\/auro-input";/u,
-    "monorepo component imports via its subpath export",
+    /import \{ AuroInput \} from "@aurodesignsystem\/auro-formkit\/auro-input\/class";/u,
+    "monorepo component imports its class from the subpath export",
   );
 
   // The thin CLAUDE.md just imports AGENTS.md.
@@ -739,8 +739,8 @@ test("--jsx writes the JSX types with resolved tags and installed import paths",
   assert.match(jsx, /myapp-button/u, "tag is the resolved custom tag");
   assert.match(
     jsx,
-    /import type \{ AuroButton \} from "@aurodesignsystem\/auro-button"/u,
-    "class import points at the installed package",
+    /import type \{ AuroButton \} from "@aurodesignsystem\/auro-button\/class";/u,
+    "class import points at the entry the installed package exports it from",
   );
   // No tsconfig.json exists, so nothing is wired (default glob covers auro-types/).
   await assert.rejects(readOutput(cwd, "tsconfig.json"), /ENOENT/u);

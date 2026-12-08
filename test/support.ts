@@ -3,14 +3,7 @@
  * only picks up `*.test.ts`), so it can be imported freely.
  */
 
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -143,13 +136,13 @@ const FIXTURE_PACKAGES = fileURLToPath(
 /**
  * Copy a vendored **real** Auro package fixture into `<cwd>/node_modules/<pkg>`,
  * mirroring a genuine local install. Unlike {@link installLocalPackage} (which
- * synthesises a minimal manifest), this stages the real published `package.json`
- * and its full custom-elements.json from `test/fixtures/packages/<name>/`, so
- * detection/resolution run against the exact shapes shipped on npm — offline and
- * deterministic. `name` is the fixture directory (e.g. `auro-button`,
- * `auro-formkit`); the destination package is taken from the fixture's own
- * `package.json` `name`, and the manifest is copied to the path its
- * `customElements` field points at.
+ * synthesises a minimal manifest), this stages the real published files from
+ * `test/fixtures/packages/<name>/` — its `package.json`, its full
+ * custom-elements.json, and the type declarations its `exports` entries point
+ * at — so detection/resolution run against the exact shapes shipped on npm,
+ * offline and deterministic. `name` is the fixture directory (e.g.
+ * `auro-button`, `auro-formkit`); the destination package is taken from the
+ * fixture's own `package.json` `name`.
  */
 export async function installRealPackage(
   cwd: string,
@@ -158,19 +151,10 @@ export async function installRealPackage(
   const srcDir = path.join(FIXTURE_PACKAGES, name);
   const pkgJson = JSON.parse(
     await readFile(path.join(srcDir, "package.json"), "utf-8"),
-  ) as { name: string; customElements?: string };
+  ) as { name: string };
 
   const destDir = path.join(cwd, "node_modules", ...pkgJson.name.split("/"));
-  await mkdir(destDir, { recursive: true });
-  await copyFile(
-    path.join(srcDir, "package.json"),
-    path.join(destDir, "package.json"),
-  );
-
-  const manifestRel = pkgJson.customElements ?? "custom-elements.json";
-  const manifestDest = path.join(destDir, manifestRel);
-  await mkdir(path.dirname(manifestDest), { recursive: true });
-  await copyFile(path.join(srcDir, manifestRel), manifestDest);
+  await cp(srcDir, destDir, { recursive: true });
 }
 
 /** A minimal manifest documenting a single registered custom element. */

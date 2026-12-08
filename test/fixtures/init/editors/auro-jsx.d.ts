@@ -1,6 +1,6 @@
 
 import type { AuroButton } from "@aurodesignsystem/auro-button";
-import type { AuroInput } from "@aurodesignsystem/auro-formkit/auro-input";
+import type { AuroInput } from "@aurodesignsystem/auro-formkit/auro-input/class";
 
 /**
  * This type can be used to create scoped tags for your components.
@@ -42,7 +42,7 @@ type Loose<T> = { [K in keyof T]?: T[K] | null | undefined };
  */
 type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, Extract<keyof BaseEvents, keyof D>> & Omit<BaseEvents, keyof D>;
 
-type BaseProps<T extends HTMLElement> = {
+type BaseProps<T> = {
   /** Identifies the currently active descendant of a composite widget. */
   "aria-activedescendant"?: string;
   /** Whether assistive technologies present all, or only parts of, changed regions. */

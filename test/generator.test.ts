@@ -56,7 +56,7 @@ const INPUT: ResolvedComponent = {
   pkg: "@aurodesignsystem/auro-formkit",
   version: "6.1.0",
   tagName: "auro-input",
-  importPath: "@aurodesignsystem/auro-formkit/auro-input",
+  importPath: "@aurodesignsystem/auro-formkit/auro-input/class",
   isMonorepo: true,
   declaration: {
     kind: "class",
@@ -115,8 +115,8 @@ test("generateAgentsMd emits a monorepo component's subpath import and register 
   const output = generateAgentsMd([INPUT], RESOLVED_TAGS);
   assert.match(
     output,
-    /import "@aurodesignsystem\/auro-formkit\/auro-input";/u,
-    "imports via the subpath export, not the package root",
+    /import \{ AuroInput \} from "@aurodesignsystem\/auro-formkit\/auro-input\/class";/u,
+    "binds the class from the subpath export it resolved to",
   );
   assert.match(
     output,

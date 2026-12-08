@@ -71,7 +71,7 @@ export const INPUT: ResolvedComponent = {
   pkg: "@aurodesignsystem/auro-formkit",
   version: "6.1.0",
   tagName: "auro-input",
-  importPath: "@aurodesignsystem/auro-formkit/auro-input",
+  importPath: "@aurodesignsystem/auro-formkit/auro-input/class",
   isMonorepo: true,
   declaration: {
     kind: "class",

@@ -636,8 +636,18 @@ export function injectGlobalAttributes(
  *   signature typed `any` accepts interfaces.
  * - `popover`: the empty-string form (`popover=""`) is valid HTML.
  * - `popovertarget`: takes the ID of the popover element, not a placement.
+ * - `BaseProps<T extends HTMLElement>`: `T` is the component class, imported
+ *   from the package. When the package's declarations don't resolve its base
+ *   class (some `auro-formkit` builds point at modules they don't ship), the
+ *   class no longer extends `HTMLElement`, and every element using it failed the
+ *   constraint (`TS2740`) in this file. `T` only types `ref`, which already
+ *   accepts `HTMLElement`, so the constraint is dropped.
  */
 const JSX_BASE_PROP_FIXES: readonly { from: string; to: string }[] = [
+  {
+    from: "type BaseProps<T extends HTMLElement> = {\n",
+    to: "type BaseProps<T> = {\n",
+  },
   {
     from: "  ref?: T | ((e: T) => void);\n",
     to: "  ref?: T | ((e: T) => void) | { current: T | null } | { current: HTMLElement | null } | { value: Element | undefined } | null;\n",
