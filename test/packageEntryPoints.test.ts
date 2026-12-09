@@ -260,16 +260,14 @@ const ENTRY_POINT_CASES: {
   {
     name: "conditions nested past the depth limit are not followed",
     files: {
-      "package.json": {
-        name: "pkg",
-        exports: {
-          "./shallow": { a: { b: { types: "./index.d.ts" } } },
-          "./deep": Array.from({ length: 100_000 }).reduce<unknown>(
-            (inner) => ({ c: inner }),
-            { types: "./index.d.ts" },
-          ),
-        },
-      },
+      // Written as a string: JSON.stringify recurses and overflows the stack
+      // on Node 22 and 24 at this depth, while JSON.parse does not.
+      "package.json":
+        '{"name":"pkg","exports":{"./shallow":{"a":{"b":{"types":"./index.d.ts"}}},"./deep":' +
+        '{"c":'.repeat(100_000) +
+        '{"types":"./index.d.ts"}' +
+        "}".repeat(100_000) +
+        "}}",
       "index.d.ts": "export declare class AuroDeep {}\n",
     },
     expected: [["./shallow", ["AuroDeep"]]],
