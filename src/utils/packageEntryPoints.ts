@@ -25,6 +25,35 @@ export interface PackageEntryPoint {
 const RUNTIME_CONDITIONS = ["import", "module", "default", "node", "require"];
 
 /**
+ * How deeply nested conditions are followed. Real packages nest two or three
+ * levels (`node` → `import` → `types`); the limit only stops a malformed or
+ * hostile `exports` map from exhausting the stack.
+ */
+const MAX_CONDITION_DEPTH = 16;
+
+/**
+ * Whether an `exports` key is safe to write into generated source as part of a
+ * module specifier: `.` or `./` followed by `/`-separated segments of letters,
+ * digits, and `@ . _ ~ + -`, with no `.` or `..` segment. A key with quotes,
+ * spaces, or newlines would otherwise reach the generated `import` lines.
+ */
+export function isSafeSubpath(key: string): boolean {
+  return (
+    key === "." ||
+    (key.startsWith("./") &&
+      key
+        .slice(2)
+        .split("/")
+        .every(
+          (segment) =>
+            /^[\w@.~+-]+$/u.test(segment) &&
+            segment !== "." &&
+            segment !== "..",
+        ))
+  );
+}
+
+/**
  * Whether `child` resolves to `parent` itself or a path nested inside it — keeps
  * every read confined to the package directory.
  */
@@ -73,12 +102,17 @@ function isFile(file: string): boolean {
 
 /**
  * The declaration file an `exports` target points at: its `types` condition
- * when it has one, else the declaration beside its runtime file.
+ * when it has one, else the declaration beside its runtime file. Conditions
+ * nested deeper than {@link MAX_CONDITION_DEPTH} are not followed.
  */
 function typesFileForTarget(
   pkgDir: string,
   target: unknown,
+  depth = 0,
 ): string | undefined {
+  if (depth > MAX_CONDITION_DEPTH) {
+    return undefined;
+  }
   if (typeof target === "string") {
     return target.includes("*")
       ? undefined
@@ -86,7 +120,7 @@ function typesFileForTarget(
   }
   if (Array.isArray(target)) {
     for (const entry of target) {
-      const file = typesFileForTarget(pkgDir, entry);
+      const file = typesFileForTarget(pkgDir, entry, depth + 1);
       if (file) {
         return file;
       }
@@ -104,7 +138,7 @@ function typesFileForTarget(
     ];
     for (const key of ordered) {
       if (key in conditions) {
-        const file = typesFileForTarget(pkgDir, conditions[key]);
+        const file = typesFileForTarget(pkgDir, conditions[key], depth + 1);
         if (file) {
           return file;
         }
@@ -202,7 +236,8 @@ export function exportedNames(
 
 /**
  * The public entry points of the package installed at `pkgDir`, each with the
- * names its type declarations export. Subpaths with a wildcard, or with no
+ * names its type declarations export. Subpaths with a wildcard, with characters
+ * that aren't safe in a module specifier (see {@link isSafeSubpath}), or with no
  * declaration file (a readme, a manifest, a demo), are left out.
  *
  * A package with no `exports` map exposes only its root, typed by its `types`
@@ -239,7 +274,7 @@ export function readPackageEntryPoints(
     Object.keys(exports).some((key) => key.startsWith("."))
   ) {
     for (const [key, value] of Object.entries(exports)) {
-      if (key.startsWith(".") && !key.includes("*")) {
+      if (isSafeSubpath(key)) {
         targets.set(key, value);
       }
     }

@@ -40,22 +40,39 @@ type Loose<T> = { [K in keyof T]?: T[K] | null | undefined };
  * Handlers React declares but never calls on a custom element: it listens for
  * these events only on the built-in elements that fire them (`<details>`,
  * `<dialog>`, `<img>`, `<video>`, form controls). Their `Capture` forms do
- * run. For a component event such as `toggle`, use `onToggleCapture` (React 18
- * and 19) or the component's lowercase prop (`ontoggle`, React 19).
+ * run (see `UnfiredCaptures`). For a component event such as `toggle`, use
+ * `onToggleCapture` (React 18 and 19) or the component's lowercase prop
+ * (`ontoggle`, React 19).
  */
 type UnfiredHandlers = "onAbort" | "onBeforeToggle" | "onCancel" | "onCanPlay" | "onCanPlayThrough" | "onClose" | "onDurationChange" | "onEmptied" | "onEncrypted" | "onEnded" | "onError" | "onInvalid" | "onLoad" | "onLoadedData" | "onLoadedMetadata" | "onLoadStart" | "onPause" | "onPlay" | "onPlaying" | "onProgress" | "onRateChange" | "onResize" | "onSeeked" | "onSeeking" | "onStalled" | "onSuspend" | "onTimeUpdate" | "onToggle" | "onVolumeChange" | "onWaiting";
 
 /**
- * The `on*` handler names `D` declares, except `UnfiredHandlers` (their
- * `Capture` forms are kept); none when `D` is `any`.
+ * `onChange` and `onChangeCapture` when `D` is React 18's: React 18 never calls
+ * them on a custom element, and React 19 does. Only React 19's `DOMAttributes`
+ * declares `onToggle`.
  */
-type HandlersOf<D> = 0 extends 1 & D ? never : Exclude<Extract<keyof D, `on${string}`>, UnfiredHandlers>;
+type React18UnfiredHandlers<D> = "onToggle" extends keyof D ? never : "onChange" | "onChangeCapture";
 
 /**
- * Every handler in `HandlersOf<D>`, with `D`'s own type, plus the `BaseEvents`
- * handlers `D` does not declare; just `BaseEvents` when `D` is `any`.
+ * The `on*` handler names `D` declares, except `UnfiredHandlers` and
+ * `React18UnfiredHandlers<D>`; none when `D` is `any`.
  */
-type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<BaseEvents, keyof D | UnfiredHandlers>;
+type HandlersOf<D> = 0 extends 1 & D ? never : Exclude<Extract<keyof D, `on${string}`>, UnfiredHandlers | React18UnfiredHandlers<D>>;
+
+/**
+ * The `Capture` forms of `UnfiredHandlers`, which React calls on a custom element
+ * through its capture-phase root listener. React's types declare only some
+ * (`onLoadCapture`), so each is typed like its bubble handler where `D` declares
+ * one, else like `onLoad`.
+ */
+type UnfiredCaptures<D> = { [K in UnfiredHandlers as `${K}Capture`]?: K extends keyof D ? D[K] : D extends { onLoad?: infer H } ? H : never };
+
+/**
+ * Every handler in `HandlersOf<D>`, with `D`'s own type, the `UnfiredCaptures<D>`
+ * `D` does not declare, and the `BaseEvents` handlers `D` does not declare; just
+ * `BaseEvents` when `D` is `any`.
+ */
+type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D | UnfiredHandlers>;
 
 /**
  * The element map with `D`'s handlers. A component's own event props

@@ -29,7 +29,7 @@ const REAL_PACKAGES = [
   "auro-toast",
 ];
 
-/** Install every real package and run `auro init --jsx` with a custom prefix.
+/** Install every real package and run `auro init --jsx --svelte` with a custom prefix.
  * Returns the project directory and a getter for what init wrote to stderr. */
 async function initRealProject(
   t: TestContext,
@@ -47,7 +47,7 @@ async function initRealProject(
   });
   const stderr = captureWrite(t, process.stderr);
 
-  await runInit({ prefix: "myapp-", jsx: true, offline: true });
+  await runInit({ prefix: "myapp-", jsx: true, svelte: true, offline: true });
   return { cwd, stderr };
 }
 
@@ -126,7 +126,7 @@ test("every generated import path is an entry the real package exports", async (
   );
 });
 
-test("the JSX types and AGENTS.md install snippets type-check against the real packages", async (t) => {
+test("the JSX and Svelte types and AGENTS.md install snippets type-check against the real packages", async (t) => {
   const { cwd } = await initRealProject(t);
   const agents = await readFile(path.join(cwd, "AGENTS.md"), "utf-8");
 
@@ -136,9 +136,12 @@ test("the JSX types and AGENTS.md install snippets type-check against the real p
   const snippetFile = path.join(cwd, "snippets.ts");
   await writeFile(snippetFile, `${snippets.join("\n")}\nexport {};\n`, "utf-8");
   const jsxFile = path.join(cwd, "auro-types/auro-jsx.d.ts");
+  // The Svelte types import nothing from the packages (they inline each
+  // attribute's manifest type), so this checks those inlined types.
+  const svelteFile = path.join(cwd, "auro-types/auro-svelte.d.ts");
 
   // Resolve through the packages' real `exports` maps — no `paths` stubs.
-  const program = ts.createProgram([snippetFile, jsxFile], {
+  const program = ts.createProgram([snippetFile, jsxFile, svelteFile], {
     noEmit: true,
     strict: true,
     skipLibCheck: false,
@@ -151,7 +154,7 @@ test("the JSX types and AGENTS.md install snippets type-check against the real p
 
   // Only the generated output is checked here; the vendored packages carry just
   // their entry declarations, so the files those re-export are absent.
-  const diagnostics = [snippetFile, jsxFile].flatMap((file) => {
+  const diagnostics = [snippetFile, jsxFile, svelteFile].flatMap((file) => {
     const source = program.getSourceFile(file);
     assert.ok(source, `${file} is in the program`);
     return [

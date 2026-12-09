@@ -128,7 +128,6 @@ export interface DOMAttributes<T> {
   onLoad?: EventHandler<SyntheticEvent<T>> | undefined;
   onLoadCapture?: EventHandler<SyntheticEvent<T>> | undefined;
   onToggle?: EventHandler<ToggleEvent<T>> | undefined;
-  onToggleCapture?: EventHandler<ToggleEvent<T>> | undefined;
 }
 `;
 
@@ -251,7 +250,8 @@ export const accepted = [
   <myapp-field ontoggle={(e: Event) => void e.type} />,
   <myapp-button onclick={onClose} />,
   // The capture form of an undelegated handler runs, through React's root
-  // capture listener, and keeps React's type.
+  // capture listener. React declares no onToggleCapture, so it is typed like
+  // onToggle.
   <myapp-field onToggleCapture={(e) => void e.newState} />,
   <myapp-field onLoadCapture={onClose} />,
 ];
@@ -307,11 +307,14 @@ export const rejected = [
 
 /** Build the JSX artifact into a scratch project and compile `consumer` against
  * it with strict tsc. `extra` adds compiler options, such as
- * `exactOptionalPropertyTypes`. Fails the test with tsc's output on any error. */
+ * `exactOptionalPropertyTypes`. `react` picks React's types: the offline stub,
+ * or the real `@types/react` 18 or 19 (devDependencies aliased as
+ * `react-types-18`/`-19`). Fails the test with tsc's output on any error. */
 async function compileJsxConsumer(
   t: import("node:test").TestContext,
   consumer: string,
   extra: Record<string, unknown> = {},
+  react: "stub" | 18 | 19 = "stub",
 ): Promise<void> {
   const cwd = await tempCwd(t);
 
@@ -327,6 +330,21 @@ async function compileJsxConsumer(
   await writeFile(path.join(cwd, "stubs", "jsx.d.ts"), JSX_STUB);
   await writeFile(path.join(cwd, "consumer.tsx"), consumer);
 
+  const reactTypes =
+    react === "stub"
+      ? undefined
+      : path.dirname(require.resolve(`react-types-${react}/package.json`));
+  const reactOptions = reactTypes
+    ? {
+        jsx: "react-jsx",
+        paths: {
+          "@aurodesignsystem/auro-button": ["./stubs/auro-button.d.ts"],
+          "@aurodesignsystem/auro-field": ["./stubs/auro-field.d.ts"],
+          react: [path.join(reactTypes, "index.d.ts")],
+          "react/*": [path.join(reactTypes, "*")],
+        },
+      }
+    : {};
   await writeFile(
     path.join(cwd, "tsconfig.json"),
     JSON.stringify(
@@ -347,9 +365,17 @@ async function compileJsxConsumer(
           },
           lib: ["ES2020", "DOM"],
           types: [],
+          ...reactOptions,
           ...extra,
         },
-        include: [artifact.filename, "stubs/*.d.ts", "consumer.tsx"],
+        include: reactTypes
+          ? [
+              artifact.filename,
+              "stubs/auro-button.d.ts",
+              "stubs/auro-field.d.ts",
+              "consumer.tsx",
+            ]
+          : [artifact.filename, "stubs/*.d.ts", "consumer.tsx"],
       },
       null,
       2,
@@ -381,6 +407,55 @@ test("the emitted JSX types accept null and explicit undefined for props under e
     exactOptionalPropertyTypes: true,
   });
 });
+
+/** A consumer of the JSX types under the real `@types/react` for `version`. The
+ * handlers of events React never dispatches to a custom element are rejected:
+ * the undelegated ones in both versions, and `onChange` in React 18. Their
+ * capture forms, which React's root capture listener does call, are accepted,
+ * though React declares most of them on no element (no `onToggleCapture`). */
+function realReactConsumer(version: 18 | 19): string {
+  const change =
+    version === 18
+      ? `  // @ts-expect-error React 18 never calls onChange on a custom element
+  <myapp-field onChange={handler} />,
+  // @ts-expect-error nor its capture form
+  <myapp-field onChangeCapture={handler} />,
+`
+      : "";
+  return `import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, SyntheticEvent } from "react";
+
+declare const handler: () => void;
+
+export const accepted = [
+  <myapp-button onClick={(e: ReactMouseEvent) => void e.clientX} />,
+  <myapp-button onClick={(e) => void e.clientX} />,
+  <myapp-field onPointerDown={(e) => void e.pointerId} />,
+  <myapp-field onInput={handler} />,
+  <myapp-field onToggleCapture={handler} />,
+  <myapp-field onToggleCapture={(e: SyntheticEvent) => void e.type} />,
+  <myapp-field onLoadCapture={handler} />,
+  <myapp-field onCancelCapture={handler} />,
+  <myapp-field ontoggle={handler} />,
+${version === 19 ? "  <myapp-field onChange={handler} />,\n  <myapp-field onChangeCapture={handler} />,\n" : ""}];
+
+export const rejected = [
+  // @ts-expect-error React never calls onToggle on a custom element
+  <myapp-field onToggle={handler} />,
+  // @ts-expect-error nor onLoad
+  <myapp-field onLoad={handler} />,
+  // @ts-expect-error nor onCancel
+  <myapp-field onCancel={handler} />,
+  // @ts-expect-error a handler for a different event type
+  <myapp-button onClick={(e: ReactKeyboardEvent) => void e.key} />,
+${change}];
+`;
+}
+
+for (const version of [18, 19] as const) {
+  test(`under the real @types/react ${version}, only the handlers React calls on a custom element are accepted`, async (t) => {
+    await compileJsxConsumer(t, realReactConsumer(version), {}, version);
+  });
+}
 
 /** The JSX tool's output exactly as `buildJsxTypes` feeds it to `adaptJsxBaseProps`:
  * before the adaptation, so a mutation of it is the only thing a drift test changes. */
@@ -529,12 +604,22 @@ test("React modules use React's own handler types; every other framework keeps t
   // Native handlers when the framework's attributes are unavailable (any).
   assert.match(
     jsx,
-    /type HandlersOf<D> = 0 extends 1 & D \? never : Exclude<Extract<keyof D, `on\$\{string\}`>, UnfiredHandlers>;/u,
+    /type HandlersOf<D> = 0 extends 1 & D \? never : Exclude<Extract<keyof D, `on\$\{string\}`>, UnfiredHandlers \| React18UnfiredHandlers<D>>;/u,
+  );
+  // React 18 (no onToggle in DOMAttributes) never calls onChange on a custom element.
+  assert.match(
+    jsx,
+    /type React18UnfiredHandlers<D> = "onToggle" extends keyof D \? never : "onChange" \| "onChangeCapture";/u,
+  );
+  // The capture forms of the undelegated handlers run, so they are added.
+  assert.match(
+    jsx,
+    /type UnfiredCaptures<D> = \{ \[K in UnfiredHandlers as `\$\{K\}Capture`\]\?: K extends keyof D \? D\[K\] : D extends \{ onLoad\?: infer H \} \? H : never \};/u,
   );
   // Every other React handler is kept, not only those in the tool's BaseEvents list.
   assert.match(
     jsx,
-    /type EventsFrom<D> = 0 extends 1 & D \? BaseEvents : Pick<D, HandlersOf<D>> & Omit<BaseEvents, keyof D \| UnfiredHandlers>;/u,
+    /type EventsFrom<D> = 0 extends 1 & D \? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D \| UnfiredHandlers>;/u,
   );
   assert.match(
     jsx,
