@@ -8,8 +8,8 @@
  *  - `tagFormatter` renames each canonical tag to the tag the consumer registers,
  *    so the augmented `JSX.IntrinsicElements` / `react/jsx-runtime` keys match.
  *  - `componentTypePath` routes the emitted class/event/reference `import type`
- *    specifiers at the component's installed `importPath` (package root or monorepo
- *    subpath), not the CEM's internal source path.
+ *    specifiers at the component's installed `importPath` (the package `exports`
+ *    entry that exports its class), not the CEM's internal source path.
  *
  * Prop types come from `useCemTypes: true`, which inlines each attribute's CEM
  * `type.text` (real string-literal unions like `variant` →

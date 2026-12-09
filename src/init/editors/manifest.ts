@@ -204,8 +204,10 @@ export function resolvedTagFor(
 
 /**
  * A map from each component's class name to the module specifier it should be
- * imported from — the component's `importPath` (package root for a standalone,
- * subpath export for a monorepo component). The JSX and Svelte tools take a
+ * imported from — the component's `importPath`: the package `exports` entry that
+ * exports its class (such as `@aurodesignsystem/auro-icon/class`), or, when no
+ * entry does, the package root for a standalone package and `<pkg>/<tag>` for a
+ * multi-component one. The JSX and Svelte tools take a
  * `componentTypePath` callback keyed by class name; this feeds it so the emitted
  * `import type { AuroButton } from "…"` points at the installed package, not the
  * CEM's internal `src/auro-button.js` path.
@@ -217,9 +219,10 @@ export function importPathsByClass(
 }
 
 /**
- * The names each component import path can really supply: the names its
- * declaring module exports ({@link ResolvedComponent.moduleExports}), or just the
- * component class when the module is unknown. The input to
+ * The names each component import path is taken to supply
+ * ({@link ResolvedComponent.moduleExports}): the matching entry point's declared
+ * exports, else the declaring module's `js` exports, or just the component class
+ * when neither is known. The input to
  * {@link dropUnexportedImports}.
  */
 export function exportedNamesByImportPath(
