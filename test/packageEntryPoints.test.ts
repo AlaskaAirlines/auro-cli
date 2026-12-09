@@ -238,6 +238,43 @@ const ENTRY_POINT_CASES: {
     expected: [[".", ["AuroIndex"]]],
   },
   {
+    name: "an exports key unsafe in a module specifier is left out",
+    files: {
+      "package.json": {
+        name: "pkg",
+        exports: {
+          ".": "./index.js",
+          './x";\nalert(1);//': "./index.js",
+          "./a b": "./index.js",
+          "./../up": "./index.js",
+          "./ok/sub-path_1.2@x": "./index.js",
+        },
+      },
+      "index.d.ts": "export declare class AuroSafe {}\n",
+    },
+    expected: [
+      [".", ["AuroSafe"]],
+      ["./ok/sub-path_1.2@x", ["AuroSafe"]],
+    ],
+  },
+  {
+    name: "conditions nested past the depth limit are not followed",
+    files: {
+      "package.json": {
+        name: "pkg",
+        exports: {
+          "./shallow": { a: { b: { types: "./index.d.ts" } } },
+          "./deep": Array.from({ length: 100_000 }).reduce<unknown>(
+            (inner) => ({ c: inner }),
+            { types: "./index.d.ts" },
+          ),
+        },
+      },
+      "index.d.ts": "export declare class AuroDeep {}\n",
+    },
+    expected: [["./shallow", ["AuroDeep"]]],
+  },
+  {
     name: "a root with no declaration file has no entry point",
     files: {
       "package.json": { name: "pkg", exports: { ".": "./dist/index.js" } },

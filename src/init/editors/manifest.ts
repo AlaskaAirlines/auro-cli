@@ -823,8 +823,10 @@ type Loose<T> = { [K in keyof T]?: T[K] | null | undefined };
  *
  * - `UnfiredHandlers`: the handlers of React's non-delegated events, which React
  *   never calls on a custom element (see below).
- * - `HandlersOf<D>`: every `on*` handler `D` declares, except those. Their
- *   `Capture` forms are kept.
+ * - `React18UnfiredHandlers<D>`: `onChange` and `onChangeCapture` when `D` is
+ *   React 18's.
+ * - `HandlersOf<D>`: every `on*` handler `D` declares, except those.
+ * - `UnfiredCaptures<D>`: the `Capture` forms of `UnfiredHandlers`, which do run.
  * - `EventsFrom<D>`: those handlers with `D`'s own types (`onClick` becomes
  *   `MouseEventHandler`, and so on), plus the native `BaseEvents` handlers `D`
  *   does not declare. Every handler `D` declares is kept, not only those in the
@@ -839,32 +841,61 @@ type Loose<T> = { [K in keyof T]?: T[K] | null | undefined };
  * custom element their handler never runs, in React 18 or 19. Accepting
  * `onToggle` there would hide a dead prop, so it is a type error. `onScroll` and
  * `onScrollEnd` are not in the list, since React listens for them on any
- * element. The `Capture` forms (`onToggleCapture`) do run: React adds a
- * capture-phase root listener for every event it supports, delegated or not, so
- * they stay typed. A component event also keeps its own lowercase prop
- * (`ontoggle`, typed with the event's detail): React 19 adds it as a listener on
- * a custom element, while React 18 drops it.
+ * element.
+ *
+ * The `Capture` forms (`onToggleCapture`) do run: React adds a capture-phase
+ * root listener for every event it supports, delegated or not. React's types
+ * declare only some of them (`onLoadCapture`, but no `onToggleCapture` in 18 or
+ * 19), so `UnfiredCaptures<D>` adds the rest, typed like the bubble handler where
+ * `D` declares it (React 19's `onToggle`), else like `onLoad`.
+ *
+ * React 18 also never calls `onChange` or `onChangeCapture` on a custom element:
+ * its change plugin handles custom elements only behind
+ * `enableCustomElementPropertySupport`, which is off in 18. React 19 calls both.
+ * The types tell the versions apart: only React 19's `DOMAttributes` declares
+ * `onToggle`. Checked in React 18.3 and 19.3.
+ *
+ * A component event also keeps its own lowercase prop (`ontoggle`, typed with
+ * the event's detail): React 19 adds it as a listener on a custom element, while
+ * React 18 drops it.
  */
 const EVENTS_FROM_TYPE = `/**
  * Handlers React declares but never calls on a custom element: it listens for
  * these events only on the built-in elements that fire them (\`<details>\`,
  * \`<dialog>\`, \`<img>\`, \`<video>\`, form controls). Their \`Capture\` forms do
- * run. For a component event such as \`toggle\`, use \`onToggleCapture\` (React 18
- * and 19) or the component's lowercase prop (\`ontoggle\`, React 19).
+ * run (see \`UnfiredCaptures\`). For a component event such as \`toggle\`, use
+ * \`onToggleCapture\` (React 18 and 19) or the component's lowercase prop
+ * (\`ontoggle\`, React 19).
  */
 type UnfiredHandlers = "onAbort" | "onBeforeToggle" | "onCancel" | "onCanPlay" | "onCanPlayThrough" | "onClose" | "onDurationChange" | "onEmptied" | "onEncrypted" | "onEnded" | "onError" | "onInvalid" | "onLoad" | "onLoadedData" | "onLoadedMetadata" | "onLoadStart" | "onPause" | "onPlay" | "onPlaying" | "onProgress" | "onRateChange" | "onResize" | "onSeeked" | "onSeeking" | "onStalled" | "onSuspend" | "onTimeUpdate" | "onToggle" | "onVolumeChange" | "onWaiting";
 
 /**
- * The \`on*\` handler names \`D\` declares, except \`UnfiredHandlers\` (their
- * \`Capture\` forms are kept); none when \`D\` is \`any\`.
+ * \`onChange\` and \`onChangeCapture\` when \`D\` is React 18's: React 18 never calls
+ * them on a custom element, and React 19 does. Only React 19's \`DOMAttributes\`
+ * declares \`onToggle\`.
  */
-type HandlersOf<D> = 0 extends 1 & D ? never : Exclude<Extract<keyof D, \`on\${string}\`>, UnfiredHandlers>;
+type React18UnfiredHandlers<D> = "onToggle" extends keyof D ? never : "onChange" | "onChangeCapture";
 
 /**
- * Every handler in \`HandlersOf<D>\`, with \`D\`'s own type, plus the \`BaseEvents\`
- * handlers \`D\` does not declare; just \`BaseEvents\` when \`D\` is \`any\`.
+ * The \`on*\` handler names \`D\` declares, except \`UnfiredHandlers\` and
+ * \`React18UnfiredHandlers<D>\`; none when \`D\` is \`any\`.
  */
-type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<BaseEvents, keyof D | UnfiredHandlers>;
+type HandlersOf<D> = 0 extends 1 & D ? never : Exclude<Extract<keyof D, \`on\${string}\`>, UnfiredHandlers | React18UnfiredHandlers<D>>;
+
+/**
+ * The \`Capture\` forms of \`UnfiredHandlers\`, which React calls on a custom element
+ * through its capture-phase root listener. React's types declare only some
+ * (\`onLoadCapture\`), so each is typed like its bubble handler where \`D\` declares
+ * one, else like \`onLoad\`.
+ */
+type UnfiredCaptures<D> = { [K in UnfiredHandlers as \`\${K}Capture\`]?: K extends keyof D ? D[K] : D extends { onLoad?: infer H } ? H : never };
+
+/**
+ * Every handler in \`HandlersOf<D>\`, with \`D\`'s own type, the \`UnfiredCaptures<D>\`
+ * \`D\` does not declare, and the \`BaseEvents\` handlers \`D\` does not declare; just
+ * \`BaseEvents\` when \`D\` is \`any\`.
+ */
+type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D | UnfiredHandlers>;
 
 /**
  * The element map with \`D\`'s handlers. A component's own event props
