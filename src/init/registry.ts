@@ -197,18 +197,18 @@ function staticTag(arg: ts.Expression | undefined): string | null {
  * Scan one source string for `<Class>.register('<tag>')` calls. Purely syntactic
  * (`ts.createSourceFile`, no type-checker): captures every call whose first
  * argument is a static tag. A `register()` with **no argument** is the canonical
- * default-tag registration — recorded (by callee class name) in
- * `defaultRegistrations`, never warned, since the tag is known (the component's
- * `auro-*` tag). Any `.register(...)` whose tag is a template with substitutions,
- * an identifier, a call, or a spread is warned and skipped — the scan never
- * guesses a computed tag. It also records every module the source loads with a
- * static specifier (`importedModules`), so the planner can tell which installed
- * components the project uses. A parse failure warns and yields no matches for
- * that file rather than throwing.
+ * default-tag registration. It's recorded (by callee class name) in
+ * `defaultRegistrations` and never warned, since the tag is known (the
+ * component's `auro-*` tag). Any `.register(...)` whose tag is a template with
+ * substitutions, an identifier, a call, or a spread is warned and skipped: the
+ * scan never guesses a computed tag. It also records every module the source
+ * loads with a static specifier (`importedModules`), so the planner can tell
+ * which installed components the project uses. A parse failure warns and yields
+ * no matches for that file rather than throwing.
  *
- * `scriptKind` defaults to the one inferred from `filePath`'s extension; callers
- * that feed extracted source under a different-looking path (e.g. a Svelte
- * `<script lang="ts">` block scanned under its `.svelte` path) pass it explicitly.
+ * `scriptKind` defaults to the one inferred from `filePath`'s extension. Callers
+ * that feed extracted source under a different-looking path, such as a Svelte
+ * `<script lang="ts">` block scanned under its `.svelte` path, pass it explicitly.
  */
 export function scanSource(
   filePath: string,
@@ -278,10 +278,11 @@ export function scanSource(
 }
 
 /**
- * The module specifier `node` loads at runtime, when it is a static string: an
+ * The module specifier `node` loads at runtime, when it's a static string: an
  * `import`/`export ... from` declaration (including a bare side-effect import)
- * that is not type-only, or an `import('<x>')` / `require('<x>')` call. Else
- * `null`. A type-only import loads nothing, so it is not evidence of use.
+ * that isn't type-only, or an `import('<x>')` / `require('<x>')` call. Any other
+ * node returns `null`. A type-only import loads nothing, so it isn't evidence of
+ * use.
  */
 function loadedModule(node: ts.Node): string | null {
   if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
@@ -524,35 +525,36 @@ function packageSubpath(component: ResolvedComponent): string | null {
 }
 
 /**
- * Whether loading `specifier` loads `component`. The package root, or any path
- * under a single-component package, loads it. Under a multi-component package
- * (auro-formkit) only the component's own subpath does — the segment its import
- * path uses, or its tag — so `<formkit>/auro-input` loads `auro-input` and not
- * `auro-radio`.
+ * The installed components that loading `specifier` loads. The package root
+ * loads every component in the package. A subpath whose first segment is a
+ * component's subpath (the segment its import path uses) or its tag loads just
+ * the components under it, so `<formkit>/auro-input` loads `auro-input` and not
+ * `auro-radio`. Any other path into the package, such as `<pkg>/dist/index.js`
+ * or a single-component package's `<pkg>/class`, can't be tied to one component,
+ * so it counts as loading all of them.
  */
-function loadsComponent(
+function componentsLoadedBy(
   specifier: string,
-  component: ResolvedComponent,
-): boolean {
-  const { pkg } = component;
-  if (specifier === pkg) {
-    return true;
+  components: readonly ResolvedComponent[],
+): ResolvedComponent[] {
+  const inPackage = components.filter(
+    (c) => specifier === c.pkg || specifier.startsWith(`${c.pkg}/`),
+  );
+  if (inPackage.length === 0 || specifier === inPackage[0].pkg) {
+    return inPackage;
   }
-  if (!specifier.startsWith(`${pkg}/`)) {
-    return false;
-  }
-  if (!component.isMonorepo) {
-    return true;
-  }
-  const segment = specifier.slice(pkg.length + 1).split("/")[0];
-  return segment === component.tagName || segment === packageSubpath(component);
+  const segment = specifier.slice(inPackage[0].pkg.length + 1).split("/")[0];
+  const bySubpath = inPackage.filter(
+    (c) => segment === c.tagName || segment === packageSubpath(c),
+  );
+  return bySubpath.length > 0 ? bySubpath : inPackage;
 }
 
 /**
  * The canonical tags of the components the scanned source loads, or `null` when
- * usage can't be told: the scan didn't record imports, or the source loads none
- * of the installed Auro packages at all (they may come from a CDN `<script>` or a
- * computed import). `null` means "assume every component is used".
+ * usage can't be told. That's when the scan didn't record imports, or when no
+ * loaded module belongs to an installed Auro package (they may come from a CDN
+ * `<script>` or a computed import). `null` means "assume every component is used".
  */
 function usedComponents(
   components: readonly ResolvedComponent[],
@@ -562,8 +564,8 @@ function usedComponents(
     return null;
   }
   const used = new Set<string>();
-  for (const component of components) {
-    if (importedModules.some((s) => loadsComponent(s, component))) {
+  for (const specifier of importedModules) {
+    for (const component of componentsLoadedBy(specifier, components)) {
       used.add(component.tagName);
     }
   }

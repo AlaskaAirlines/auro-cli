@@ -686,6 +686,37 @@ test("planTagResolution: a standalone package's root side-effect import counts a
   assert.deepEqual(advisedTags(plan), ["auro-button"]);
 });
 
+test("planTagResolution: a deep import into a multi-element package counts as using all of it", async (t) => {
+  const cwd = await tempCwd(t);
+  const MENU = "@aurodesignsystem/auro-menu";
+  // auro-menu ships two elements from one root entry. A deep path such as
+  // <pkg>/dist/index.js names no component, so it can't be tied to one: both
+  // still load, so both are still advised. The formkit import makes usage
+  // knowable, so this isn't the "no Auro import" fallback.
+  await writeSource(
+    cwd,
+    "src/main.js",
+    `import "${MENU}/dist/index.js";
+     import "@aurodesignsystem/auro-formkit/auro-input";`,
+  );
+  const menu = { pkg: MENU, importPath: MENU, isMonorepo: true };
+  const components = [
+    component("auro-menu", "AuroMenu", menu),
+    component("auro-menuoption", "AuroMenuOption", menu),
+    formkitComponent("auro-input", "AuroInput"),
+    formkitComponent("auro-radio", "AuroRadio"),
+  ];
+  const plan = planTagResolution(components, {
+    scan: scanProject(cwd),
+    prefix: "myapp-",
+  });
+  assert.deepEqual(advisedTags(plan), [
+    "auro-menu",
+    "auro-menuoption",
+    "auro-input",
+  ]);
+});
+
 test("planTagResolution: dynamic import() and require() count as use; type-only imports do not", () => {
   const scan = scanSource(
     "src/lazy.ts",
