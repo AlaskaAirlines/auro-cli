@@ -175,6 +175,16 @@ test("resolveComponents grounds a duplicated tag once, first-detected package wi
     [{ tagName: "auro-input", packages: [INPUT_STANDALONE, FORMKIT] }],
     "both colliding packages are still recorded so the command can warn",
   );
+  assert.deepEqual(
+    input?.alsoShippedBy,
+    [{ pkg: FORMKIT, importPath: `${FORMKIT}/auro-input` }],
+    "the losing package's import path is kept on the winner for the usage scan",
+  );
+  assert.equal(
+    components.find((c) => c.tagName === "auro-select")?.alsoShippedBy,
+    undefined,
+    "a tag only one package registers has no alsoShippedBy",
+  );
 });
 
 test("resolveComponents returns empty results for no installed packages", () => {

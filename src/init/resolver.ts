@@ -55,6 +55,23 @@ export interface ResolvedComponent {
    * the manifest module has no `exports` list; the class name is used instead.
    */
   moduleExports?: readonly string[];
+  /**
+   * The other installed packages that also register {@link tagName}, each with
+   * the module specifier this component would import from there. A tag is
+   * grounded once, from the first package that registers it, so this is how the
+   * usage scan in `registry.ts` still recognizes an import of the same element
+   * through another package (`auro-formkit/auro-checkbox` when the standalone
+   * `auro-checkbox` package won). Absent when only one package registers it.
+   */
+  alsoShippedBy?: readonly ComponentSource[];
+}
+
+/** A package that registers a component, and the specifier to import it from. */
+export interface ComponentSource {
+  /** The installed npm package. */
+  pkg: string;
+  /** The module specifier to import the component's class from in {@link pkg}. */
+  importPath: string;
 }
 
 /** A tag registered by more than one installed package (a dedupe conflict). */
@@ -196,7 +213,7 @@ export function resolveComponents(
   // detection. A package appears at most once per tag.
   const owningPackages = new Map<string, string[]>();
   // Tags already emitted to `components`, so a duplicate tag is grounded once.
-  const grounded = new Set<string>();
+  const grounded = new Map<string, ResolvedComponent>();
   const unexported: UnexportedElements[] = [];
 
   for (const { pkg, version, manifest, entryPoints } of installed) {
@@ -240,26 +257,37 @@ export function resolveComponents(
         owningPackages.set(tagName, [pkg]);
       }
 
+      const importPath = entry
+        ? specifierFor(pkg, entry.subpath)
+        : isMonorepo
+          ? `${pkg}/${tagName}`
+          : pkg;
+
       // Ground each canonical tag exactly once: the first package to register it
       // wins. A later package's registration is flagged as a duplicate (above),
-      // never grounded a second time.
-      if (grounded.has(tagName)) {
+      // never grounded a second time, but its import path is kept on the winner
+      // so an import through that package still counts as using the component.
+      const winner = grounded.get(tagName);
+      if (winner) {
+        if (winner.pkg !== pkg) {
+          winner.alsoShippedBy = [
+            ...(winner.alsoShippedBy ?? []),
+            { pkg, importPath },
+          ];
+        }
         continue;
       }
-      grounded.add(tagName);
-      components.push({
+      const component: ResolvedComponent = {
         pkg,
         version,
         tagName,
         declaration,
-        importPath: entry
-          ? specifierFor(pkg, entry.subpath)
-          : isMonorepo
-            ? `${pkg}/${tagName}`
-            : pkg,
+        importPath,
         isMonorepo,
         moduleExports: entry ? entry.names : exportsOf.get(declaration),
-      });
+      };
+      grounded.set(tagName, component);
+      components.push(component);
     }
     if (leftOut.length > 0) {
       unexported.push({ pkg, tagNames: leftOut });

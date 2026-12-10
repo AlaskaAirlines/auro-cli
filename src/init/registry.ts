@@ -35,10 +35,30 @@ const AURO_PREFIX = "auro-";
 
 /**
  * The consumer source files both the AST scan and the formkit migration walk: JS/TS
- * in every common extension plus Svelte single-file components. Shared so the two
+ * in every common extension plus Svelte and Vue single-file components. Shared so the two
  * stay in lockstep — anything the scanner reads is a file the migration may rewrite.
  */
-export const SOURCE_GLOB = "**/*.{js,jsx,ts,tsx,mjs,cjs,svelte}";
+export const SOURCE_GLOB = "**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts,svelte,vue}";
+
+/** Single-file component extensions whose logic lives in `<script>` blocks. */
+const SFC_EXTENSIONS = new Set([".svelte", ".vue"]);
+
+/**
+ * Markup files the scan searches for Auro package references, so a component
+ * loaded only from markup still counts as used: an inline `<script
+ * type="module">` import, a CDN `<script src>`, an import map, or Astro/MDX
+ * imports. They're only searched as text (see {@link AURO_REFERENCE}), never
+ * parsed for `register()` calls, and the formkit migration doesn't rewrite them.
+ */
+const MARKUP_GLOB = "**/*.{html,htm,astro,mdx,cshtml,razor}";
+
+/**
+ * An `@aurodesignsystem/<package>` reference in markup, with an optional
+ * `@<version>` and path, such as the `@aurodesignsystem/auro-formkit@6.2.4/
+ * auro-input/+esm` in a CDN URL. The match is passed on as a module specifier.
+ */
+const AURO_REFERENCE =
+  /@aurodesignsystem\/[\w.-]+(?:@[^/\s"'`<>()]*)?(?:\/[^\s"'`<>()]*)?/g;
 
 /**
  * Directories excluded from {@link SOURCE_GLOB} — dependencies and build output,
@@ -202,8 +222,9 @@ function staticTag(arg: ts.Expression | undefined): string | null {
  *   tag. It's recorded by class name in `defaultRegistrations` and isn't warned.
  * - A tag that isn't static (a template with substitutions, an identifier, a
  *   call or a spread) is warned and skipped. The scan never guesses a tag.
- * - Every module loaded with a static specifier is recorded in
- *   `importedModules`, so the planner can tell which components are used.
+ * - Every module loaded with a static specifier, or the fixed start of a
+ *   computed `import()` / `require()` path, is recorded in `importedModules`,
+ *   so the planner can tell which components are used.
  *
  * A file that can't be parsed is warned and yields no matches.
  *
@@ -282,11 +303,23 @@ export function scanSource(
 /**
  * Gets the module specifier `node` loads at runtime, when it's a static string: an
  * `import`/`export ... from` declaration (including a bare side-effect import)
- * that isn't type-only, or an `import('<x>')` / `require('<x>')` call. Any other
- * node returns `null`. A type-only import loads nothing, so it isn't evidence of
- * use.
+ * that isn't type-only, a TypeScript `import x = require('<x>')`, or an
+ * `import('<x>')` / `require('<x>')` call. Any other node returns `null`. A
+ * type-only import loads nothing, so it isn't evidence of use.
+ *
+ * An `import()` or `require()` whose path is built at runtime returns its fixed
+ * leading part (see {@link staticPrefix}), so a lazy loader such as
+ * `` import(`@aurodesignsystem/auro-formkit/${name}`) `` still counts as loading
+ * that package.
  */
 function loadedModule(node: ts.Node): string | null {
+  // TypeScript's `import x = require("<x>")`.
+  if (ts.isImportEqualsDeclaration(node)) {
+    return !node.isTypeOnly &&
+      ts.isExternalModuleReference(node.moduleReference)
+      ? staticTag(node.moduleReference.expression)
+      : null;
+  }
   if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
     const typeOnly = ts.isImportDeclaration(node)
       ? node.importClause?.isTypeOnly === true
@@ -300,9 +333,35 @@ function loadedModule(node: ts.Node): string | null {
     (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
       (ts.isIdentifier(node.expression) && node.expression.text === "require"))
   ) {
-    return staticTag(node.arguments[0]);
+    return staticPrefix(node.arguments[0]);
   }
   return null;
+}
+
+/**
+ * Gets the fixed leading part of a module path: the whole string for a static
+ * one, the text before the first `${}` in a template, or the leftmost string
+ * in a `+` concatenation. Returns `null` when the path doesn't start with a
+ * string. A partial path such as `<formkit>/auro-` names no component, so the
+ * planner counts it as loading every component in the package.
+ */
+function staticPrefix(arg: ts.Expression | undefined): string | null {
+  if (!arg) {
+    return null;
+  }
+  if (ts.isTemplateExpression(arg)) {
+    return arg.head.text || null;
+  }
+  if (
+    ts.isBinaryExpression(arg) &&
+    arg.operatorToken.kind === ts.SyntaxKind.PlusToken
+  ) {
+    return staticPrefix(arg.left);
+  }
+  if (ts.isParenthesizedExpression(arg)) {
+    return staticPrefix(arg.expression);
+  }
+  return staticTag(arg);
 }
 
 /** One extracted Svelte `<script>` block: its inner source and its language. */
@@ -314,9 +373,14 @@ interface SvelteScript {
 // A Svelte `<script ...>...</script>` block. Non-greedy body so it stops at the
 // first closing tag; `gi` walks every block (an instance block plus an optional
 // `context="module"` / Svelte-5 `module` block).
-const SVELTE_SCRIPT = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+// Quoted attribute values may contain `>`, as in Svelte's `generics="T extends
+// Foo<Bar>"` or Vue's `generic="..."`, so a quoted value is read whole.
+const SVELTE_SCRIPT =
+  /<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script>/gi;
 // A `lang="ts"` / `lang='typescript'` (quotes optional) attribute → TypeScript.
 const SVELTE_LANG_TS = /\blang\s*=\s*["']?(?:ts|typescript)["']?/i;
+// A Vue `lang="tsx"` attribute → TSX.
+const SVELTE_LANG_TSX = /\blang\s*=\s*["']?tsx["']?/i;
 
 /**
  * Pull the JS/TS out of a Svelte single-file component. A `.svelte` file's logic
@@ -326,7 +390,9 @@ const SVELTE_LANG_TS = /\blang\s*=\s*["']?(?:ts|typescript)["']?/i;
  * returned — each tagged TS or JS from its `lang` attribute. Returns `[]` when
  * the component has no `<script>` block. Purely lexical (no Svelte compiler): a
  * literal `</script>` inside a string would end a block early, an accepted v1
- * limitation.
+ * limitation. Vue single-file components keep their logic in the same kind of
+ * `<script>` / `<script setup>` blocks, so `.vue` files are read the same way
+ * (with `lang="tsx"` read as TSX).
  */
 export function extractSvelteScripts(source: string): SvelteScript[] {
   const scripts: SvelteScript[] = [];
@@ -338,9 +404,11 @@ export function extractSvelteScripts(source: string): SvelteScript[] {
     const [, attributes, content] = match;
     scripts.push({
       content,
-      scriptKind: SVELTE_LANG_TS.test(attributes)
-        ? ts.ScriptKind.TS
-        : ts.ScriptKind.JS,
+      scriptKind: SVELTE_LANG_TSX.test(attributes)
+        ? ts.ScriptKind.TSX
+        : SVELTE_LANG_TS.test(attributes)
+          ? ts.ScriptKind.TS
+          : ts.ScriptKind.JS,
     });
     match = SVELTE_SCRIPT.exec(source);
   }
@@ -349,11 +417,13 @@ export function extractSvelteScripts(source: string): SvelteScript[] {
 
 /**
  * Scan the project's own sources under `cwd` for existing registrations. Globs
- * `**\/*.{js,jsx,ts,tsx,mjs,cjs,svelte}` (excluding `node_modules`/`dist`/`build`/
+ * {@link SOURCE_GLOB} (excluding `node_modules`/`dist`/`build`/
  * `coverage` — Auro's own `static register` defaults would be false positives),
- * reads each file, and aggregates {@link scanSource}. A `.svelte` file is scanned
- * per extracted `<script>` block ({@link extractSvelteScripts}) so its template
- * markup never reaches the parser. A read failure on one file warns and continues.
+ * reads each file, and aggregates {@link scanSource}. A `.svelte` or `.vue` file
+ * is scanned per extracted `<script>` block ({@link extractSvelteScripts}) so its
+ * template markup never reaches the parser. Markup files ({@link MARKUP_GLOB})
+ * add their Auro package references to `importedModules`. A read failure on
+ * one file warns and continues.
  */
 export function scanProject(cwd: string): RegistrationScan {
   const files = globSync(SOURCE_GLOB, {
@@ -382,12 +452,28 @@ export function scanProject(cwd: string): RegistrationScan {
       warnings.push(`${file}: could not be read; skipped.`);
       continue;
     }
-    if (path.extname(file).toLowerCase() === ".svelte") {
+    if (SFC_EXTENSIONS.has(path.extname(file).toLowerCase())) {
       for (const { content, scriptKind } of extractSvelteScripts(source)) {
         collect(scanSource(file, content, scriptKind));
       }
     } else {
       collect(scanSource(file, source));
+    }
+  }
+
+  const markup = globSync(MARKUP_GLOB, {
+    cwd,
+    absolute: true,
+    nodir: true,
+    ignore: SOURCE_GLOB_IGNORE,
+  });
+  for (const file of markup) {
+    try {
+      importedModules.push(
+        ...(readFileSync(file, "utf-8").match(AURO_REFERENCE) ?? []),
+      );
+    } catch {
+      warnings.push(`${file}: could not be read; skipped.`);
     }
   }
   return { matches, defaultRegistrations, importedModules, warnings };
@@ -514,42 +600,102 @@ function reconcileRegistrations(
   return { overrides, defaultRegistered, warnings };
 }
 
+/** One package a component can be imported from, with the path to import it. */
+interface Shipment {
+  component: ResolvedComponent;
+  pkg: string;
+  importPath: string;
+}
+
 /**
- * Gets the first path segment under `component.pkg` that loads it: `auro-checkbox`
- * for `<formkit>/auro-checkbox/class` (shared by `auro-checkbox` and
- * `auro-checkbox-group`), or `null` when its import path is the package root.
+ * Gets every package each component can be imported from: the package it was
+ * grounded from, plus any other installed package that registers the same tag
+ * (`alsoShippedBy`, such as auro-formkit when a standalone package won).
  */
-function packageSubpath(component: ResolvedComponent): string | null {
-  const prefix = `${component.pkg}/`;
-  return component.importPath.startsWith(prefix)
-    ? component.importPath.slice(prefix.length).split("/")[0]
+function shipmentsOf(components: readonly ResolvedComponent[]): Shipment[] {
+  return components.flatMap((component) => [
+    { component, pkg: component.pkg, importPath: component.importPath },
+    ...(component.alsoShippedBy ?? []).map((source) => ({
+      component,
+      ...source,
+    })),
+  ]);
+}
+
+/**
+ * Gets the first path segment under `pkg` in `importPath`: `auro-checkbox` for
+ * `<formkit>/auro-checkbox/class` (shared by `auro-checkbox` and
+ * `auro-checkbox-group`), or `null` when the import path is the package root.
+ */
+function packageSubpath(pkg: string, importPath: string): string | null {
+  const prefix = `${pkg}/`;
+  return importPath.startsWith(prefix)
+    ? importPath.slice(prefix.length).split("/")[0]
     : null;
 }
 
 /**
- * Gets the installed components that loading `specifier` loads. The package root
- * loads every component in the package. A subpath whose first segment is a
- * component's subpath (the segment its import path uses) or its tag loads just
- * the components under it, so `<formkit>/auro-input` loads `auro-input` and not
- * `auro-radio`. Any other path into the package, such as `<pkg>/dist/index.js`
- * or a single-component package's `<pkg>/class`, can't be tied to one component,
- * so it counts as loading all of them.
+ * Gets the path inside `pkg` that `specifier` loads: `""` for the package root,
+ * `auro-input/class` for `<pkg>/auro-input/class`, or `null` when `specifier`
+ * doesn't load `pkg`. Besides a bare specifier, it finds the package inside a
+ * longer path or URL, such as `../node_modules/<pkg>/dist/index.js` or a CDN
+ * `https://cdn.jsdelivr.net/npm/<pkg>@6.2.4/auro-input/+esm`, or after an
+ * `npm:` prefix (Deno, npm aliases), skipping a `@<version>` after the package
+ * name. A query or hash is ignored.
+ */
+function pathInPackage(specifier: string, pkg: string): string | null {
+  const escaped = pkg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(`(?:^|/|npm:)${escaped}(?:@[^/]*)?(?:/(.*))?$`).exec(
+    specifier.replace(/[?#].*$/, ""),
+  );
+  return match ? (match[1] ?? "") : null;
+}
+
+/**
+ * Gets the installed components that loading `specifier` loads.
+ *
+ * - The package root loads every component the package ships.
+ * - A subpath whose first segment is a component's subpath (the segment its
+ *   import path in that package uses) or its tag loads just the components
+ *   under it, so `<formkit>/auro-input` loads `auro-input` and not `auro-radio`.
+ * - Any other path into the package, such as `<pkg>/dist/index.js` or a
+ *   single-component package's `<pkg>/class`, can't be tied to one component,
+ *   so it counts as loading every component the package ships.
+ *
+ * A component registered by more than one installed package is matched
+ * through each of them ({@link shipmentsOf}).
  */
 function componentsLoadedBy(
   specifier: string,
-  components: readonly ResolvedComponent[],
+  shipments: readonly Shipment[],
 ): ResolvedComponent[] {
-  const inPackage = components.filter(
-    (c) => specifier === c.pkg || specifier.startsWith(`${c.pkg}/`),
-  );
-  if (inPackage.length === 0 || specifier === inPackage[0].pkg) {
-    return inPackage;
+  const hits = shipments.flatMap((shipment) => {
+    const rest = pathInPackage(specifier, shipment.pkg);
+    return rest === null ? [] : [{ shipment, rest }];
+  });
+  if (hits.length === 0) {
+    return [];
   }
-  const segment = specifier.slice(inPackage[0].pkg.length + 1).split("/")[0];
-  const bySubpath = inPackage.filter(
-    (c) => segment === c.tagName || segment === packageSubpath(c),
-  );
-  return bySubpath.length > 0 ? bySubpath : inPackage;
+  // One specifier loads one package. If two package names both match, the
+  // longer one is the more specific.
+  const pkg = hits.reduce((a, b) =>
+    b.shipment.pkg.length > a.shipment.pkg.length ? b : a,
+  ).shipment.pkg;
+  const inPackage = hits.filter((hit) => hit.shipment.pkg === pkg);
+  const all = [...new Set(inPackage.map((hit) => hit.shipment.component))];
+  const { rest } = inPackage[0];
+  if (rest === "") {
+    return all;
+  }
+  const segment = rest.split("/")[0];
+  const bySubpath = inPackage
+    .filter(
+      ({ shipment }) =>
+        segment === shipment.component.tagName ||
+        segment === packageSubpath(shipment.pkg, shipment.importPath),
+    )
+    .map((hit) => hit.shipment.component);
+  return bySubpath.length > 0 ? [...new Set(bySubpath)] : all;
 }
 
 /**
@@ -565,9 +711,10 @@ function usedComponents(
   if (importedModules === undefined) {
     return null;
   }
+  const shipments = shipmentsOf(components);
   const used = new Set<string>();
   for (const specifier of importedModules) {
-    for (const component of componentsLoadedBy(specifier, components)) {
+    for (const component of componentsLoadedBy(specifier, shipments)) {
       used.add(component.tagName);
     }
   }
