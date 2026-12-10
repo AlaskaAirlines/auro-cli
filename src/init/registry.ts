@@ -194,21 +194,23 @@ function staticTag(arg: ts.Expression | undefined): string | null {
 }
 
 /**
- * Scan one source string for `<Class>.register('<tag>')` calls. Purely syntactic
- * (`ts.createSourceFile`, no type-checker): captures every call whose first
- * argument is a static tag. A `register()` with **no argument** is the canonical
- * default-tag registration. It's recorded (by callee class name) in
- * `defaultRegistrations` and never warned, since the tag is known (the
- * component's `auro-*` tag). Any `.register(...)` whose tag is a template with
- * substitutions, an identifier, a call, or a spread is warned and skipped: the
- * scan never guesses a computed tag. It also records every module the source
- * loads with a static specifier (`importedModules`), so the planner can tell
- * which installed components the project uses. A parse failure warns and yields
- * no matches for that file rather than throwing.
+ * Scans one source string for `<Class>.register('<tag>')` calls and the modules
+ * it loads. The scan is syntactic only (`ts.createSourceFile`, no type-checker).
  *
- * `scriptKind` defaults to the one inferred from `filePath`'s extension. Callers
- * that feed extracted source under a different-looking path, such as a Svelte
- * `<script lang="ts">` block scanned under its `.svelte` path, pass it explicitly.
+ * - A call with a static tag is recorded in `matches`.
+ * - A `register()` with no argument registers the component's default `auro-*`
+ *   tag. It's recorded by class name in `defaultRegistrations` and isn't warned.
+ * - A tag that isn't static (a template with substitutions, an identifier, a
+ *   call or a spread) is warned and skipped. The scan never guesses a tag.
+ * - Every module loaded with a static specifier is recorded in
+ *   `importedModules`, so the planner can tell which components are used.
+ *
+ * A file that can't be parsed is warned and yields no matches.
+ *
+ * @param scriptKind - The script kind to parse as. Defaults to the kind for
+ *   `filePath`'s extension. Pass it when the source comes from another file
+ *   type, such as a Svelte `<script lang="ts">` block scanned under its
+ *   `.svelte` path.
  */
 export function scanSource(
   filePath: string,
@@ -278,7 +280,7 @@ export function scanSource(
 }
 
 /**
- * The module specifier `node` loads at runtime, when it's a static string: an
+ * Gets the module specifier `node` loads at runtime, when it's a static string: an
  * `import`/`export ... from` declaration (including a bare side-effect import)
  * that isn't type-only, or an `import('<x>')` / `require('<x>')` call. Any other
  * node returns `null`. A type-only import loads nothing, so it isn't evidence of
@@ -513,7 +515,7 @@ function reconcileRegistrations(
 }
 
 /**
- * The first path segment under `component.pkg` that loads it: `auro-checkbox`
+ * Gets the first path segment under `component.pkg` that loads it: `auro-checkbox`
  * for `<formkit>/auro-checkbox/class` (shared by `auro-checkbox` and
  * `auro-checkbox-group`), or `null` when its import path is the package root.
  */
@@ -525,7 +527,7 @@ function packageSubpath(component: ResolvedComponent): string | null {
 }
 
 /**
- * The installed components that loading `specifier` loads. The package root
+ * Gets the installed components that loading `specifier` loads. The package root
  * loads every component in the package. A subpath whose first segment is a
  * component's subpath (the segment its import path uses) or its tag loads just
  * the components under it, so `<formkit>/auro-input` loads `auro-input` and not
@@ -551,7 +553,7 @@ function componentsLoadedBy(
 }
 
 /**
- * The canonical tags of the components the scanned source loads, or `null` when
+ * Gets the canonical tags of the components the scanned source loads, or `null` when
  * usage can't be told. That's when the scan didn't record imports, or when no
  * loaded module belongs to an installed Auro package (they may come from a CDN
  * `<script>` or a computed import). `null` means "assume every component is used".
