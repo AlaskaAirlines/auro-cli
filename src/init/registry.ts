@@ -34,9 +34,11 @@ import type { ResolvedComponent } from "#init/resolver.js";
 const AURO_PREFIX = "auro-";
 
 /**
- * The consumer source files both the AST scan and the formkit migration walk: JS/TS
- * in every common extension plus Svelte and Vue single-file components. Shared so the two
- * stay in lockstep — anything the scanner reads is a file the migration may rewrite.
+ * The consumer source files both the AST scan and the formkit migration walk:
+ * JS/TS in every common extension, plus Svelte and Vue single-file components.
+ * It's shared so the two stay in lockstep, and any source file the scanner
+ * parses is one the migration may rewrite. Markup files ({@link MARKUP_GLOB})
+ * are only searched by the scan, never rewritten.
  */
 export const SOURCE_GLOB = "**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts,svelte,vue}";
 
@@ -61,9 +63,10 @@ const AURO_REFERENCE =
   /@aurodesignsystem\/[\w.-]+(?:@[^/\s"'`<>()]*)?(?:\/[^\s"'`<>()]*)?/g;
 
 /**
- * Directories excluded from {@link SOURCE_GLOB} — dependencies and build output,
- * whose Auro `static register` defaults would be false positives (scan) and are not
- * the consumer's own source to rewrite (migration).
+ * Directories excluded from {@link SOURCE_GLOB} and {@link MARKUP_GLOB}:
+ * dependencies and build output. Their Auro `static register` defaults would be
+ * false positives for the scan, and they aren't the consumer's own source for
+ * the migration to rewrite.
  */
 export const SOURCE_GLOB_IGNORE = [
   "**/node_modules/**",
@@ -167,16 +170,24 @@ export interface RegistrationMatch {
 export interface RegistrationScan {
   matches: RegistrationMatch[];
   /**
-   * Callee class names that called `register()` with **no argument** — the
-   * canonical default-tag registration (e.g. `AuroButton.register()` registers
-   * `<auro-button>`). Optional so callers may omit it; the planner reads it to
-   * warn when a default registration is grounded under a custom prefix.
+   * Callee class names that called `register()` with **no argument**, the
+   * canonical default-tag registration. For example, `AuroButton.register()`
+   * registers `<auro-button>`. Optional so callers may omit it; the planner
+   * reads it to warn when a default registration is grounded under a custom
+   * prefix.
    */
   defaultRegistrations?: string[];
   /**
-   * Every module specifier the source loads at runtime with a static string:
-   * `import`/`export ... from` declarations (side-effect imports included,
-   * type-only ones excluded), and `import('<x>')` / `require('<x>')` calls.
+   * Every module the source loads at runtime:
+   *
+   * - `import` and `export ... from` declarations, side-effect imports
+   *   included and type-only ones excluded, plus `import x = require('<x>')`.
+   * - `import('<x>')` and `require('<x>')` calls. When the path is built at
+   *   runtime, its fixed start is recorded with a trailing `*`, such as
+   *   `@aurodesignsystem/auro-formkit/*`.
+   * - From {@link scanProject}, the `@aurodesignsystem/` references found in
+   *   markup files.
+   *
    * The planner reads it to tell which installed components the project uses.
    * Optional so callers may omit it; when absent, usage is treated as unknown.
    */
@@ -221,10 +232,10 @@ function staticTag(arg: ts.Expression | undefined): string | null {
  * - A `register()` with no argument registers the component's default `auro-*`
  *   tag. It's recorded by class name in `defaultRegistrations` and isn't warned.
  * - A tag that isn't static (a template with substitutions, an identifier, a
- *   call or a spread) is warned and skipped. The scan never guesses a tag.
+ *   call, or a spread) is warned and skipped. The scan never guesses a tag.
  * - Every module loaded with a static specifier, or the fixed start of a
- *   computed `import()` / `require()` path, is recorded in `importedModules`,
- *   so the planner can tell which components are used.
+ *   computed `import()` or `require()` path followed by `*`, is recorded in
+ *   `importedModules`, so the planner can tell which components are used.
  *
  * A file that can't be parsed is warned and yields no matches.
  *
@@ -308,9 +319,9 @@ export function scanSource(
  * type-only import loads nothing, so it isn't evidence of use.
  *
  * An `import()` or `require()` whose path is built at runtime returns its fixed
- * leading part (see {@link staticPrefix}), so a lazy loader such as
- * `` import(`@aurodesignsystem/auro-formkit/${name}`) `` still counts as loading
- * that package.
+ * leading part followed by {@link COMPUTED_MARKER} (see {@link pathStart}), so
+ * a lazy loader such as `` import(`@aurodesignsystem/auro-formkit/${name}`) ``
+ * still counts as loading that package.
  */
 function loadedModule(node: ts.Node): string | null {
   // TypeScript's `import x = require("<x>")`.
@@ -333,38 +344,59 @@ function loadedModule(node: ts.Node): string | null {
     (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
       (ts.isIdentifier(node.expression) && node.expression.text === "require"))
   ) {
-    return staticPrefix(node.arguments[0]);
+    const start = pathStart(node.arguments[0]);
+    if (!start?.text) {
+      return null;
+    }
+    return start.complete ? start.text : `${start.text}${COMPUTED_MARKER}`;
   }
   return null;
 }
 
 /**
- * Gets the fixed leading part of a module path: the whole string for a static
- * one, the text before the first `${}` in a template, or the leftmost string
- * in a `+` concatenation. Returns `null` when the path doesn't start with a
- * string. A partial path such as `<formkit>/auro-` names no component, so the
- * planner counts it as loading every component in the package.
+ * Appended to the fixed start of a module path built at runtime, so the
+ * planner can tell `@aurodesignsystem/auro-` (the start of any `auro-*`
+ * package) from a real specifier. No real module specifier ends with it.
  */
-function staticPrefix(arg: ts.Expression | undefined): string | null {
+const COMPUTED_MARKER = "*";
+
+/**
+ * Gets the fixed leading part of a module path, and whether that's the whole
+ * path. A static string is complete. A template contributes the text before
+ * its first `${}`. A `+` concatenation joins its strings from the left until
+ * the first part that isn't fixed, so `"@aurodesignsystem/" + "auro-button"`
+ * is complete. Returns `null` when the path doesn't start with a string.
+ */
+function pathStart(
+  arg: ts.Expression | undefined,
+): { text: string; complete: boolean } | null {
   if (!arg) {
     return null;
   }
+  if (ts.isParenthesizedExpression(arg)) {
+    return pathStart(arg.expression);
+  }
   if (ts.isTemplateExpression(arg)) {
-    return arg.head.text || null;
+    return { text: arg.head.text, complete: false };
   }
   if (
     ts.isBinaryExpression(arg) &&
     arg.operatorToken.kind === ts.SyntaxKind.PlusToken
   ) {
-    return staticPrefix(arg.left);
+    const left = pathStart(arg.left);
+    if (!left?.complete) {
+      return left;
+    }
+    const right = pathStart(arg.right);
+    return right
+      ? { text: left.text + right.text, complete: right.complete }
+      : { text: left.text, complete: false };
   }
-  if (ts.isParenthesizedExpression(arg)) {
-    return staticPrefix(arg.expression);
-  }
-  return staticTag(arg);
+  const text = staticTag(arg);
+  return text === null ? null : { text, complete: true };
 }
 
-/** One extracted Svelte `<script>` block: its inner source and its language. */
+/** One extracted Svelte or Vue `<script>` block: its inner source and its language. */
 interface SvelteScript {
   content: string;
   scriptKind: ts.ScriptKind;
@@ -383,16 +415,15 @@ const SVELTE_LANG_TS = /\blang\s*=\s*["']?(?:ts|typescript)["']?/i;
 const SVELTE_LANG_TSX = /\blang\s*=\s*["']?tsx["']?/i;
 
 /**
- * Pull the JS/TS out of a Svelte single-file component. A `.svelte` file's logic
- * lives in one or more `<script>` blocks (an instance block plus an optional
- * `context="module"`/`module` block); the surrounding template markup and
- * `<style>` are not parseable as a module, so only the script bodies are
- * returned — each tagged TS or JS from its `lang` attribute. Returns `[]` when
- * the component has no `<script>` block. Purely lexical (no Svelte compiler): a
- * literal `</script>` inside a string would end a block early, an accepted v1
- * limitation. Vue single-file components keep their logic in the same kind of
- * `<script>` / `<script setup>` blocks, so `.vue` files are read the same way
- * (with `lang="tsx"` read as TSX).
+ * Gets the script blocks of a Svelte or Vue single-file component. A `.svelte`
+ * file's logic lives in one or more `<script>` blocks (an instance block plus
+ * an optional `context="module"` or `module` block), and a `.vue` file's in
+ * `<script>` and `<script setup>` blocks. The template markup and `<style>`
+ * around them can't be parsed as a module, so only the script bodies are
+ * returned, each tagged TSX, TS, or JS from its `lang` attribute. Returns `[]`
+ * when the component has no `<script>` block. The match is purely lexical (no
+ * Svelte or Vue compiler), so a literal `</script>` inside a string ends a
+ * block early, an accepted v1 limitation.
  */
 export function extractSvelteScripts(source: string): SvelteScript[] {
   const scripts: SvelteScript[] = [];
@@ -416,14 +447,15 @@ export function extractSvelteScripts(source: string): SvelteScript[] {
 }
 
 /**
- * Scan the project's own sources under `cwd` for existing registrations. Globs
- * {@link SOURCE_GLOB} (excluding `node_modules`/`dist`/`build`/
- * `coverage` — Auro's own `static register` defaults would be false positives),
- * reads each file, and aggregates {@link scanSource}. A `.svelte` or `.vue` file
- * is scanned per extracted `<script>` block ({@link extractSvelteScripts}) so its
- * template markup never reaches the parser. Markup files ({@link MARKUP_GLOB})
- * add their Auro package references to `importedModules`. A read failure on
- * one file warns and continues.
+ * Scans the project's own sources under `cwd` for existing registrations and
+ * the modules they load. It globs {@link SOURCE_GLOB}, skipping
+ * {@link SOURCE_GLOB_IGNORE} (Auro's own `static register` defaults in
+ * `node_modules` would be false positives), reads each file, and combines the
+ * {@link scanSource} results, `importedModules` included. A `.svelte` or `.vue`
+ * file is scanned per extracted `<script>` block ({@link extractSvelteScripts})
+ * so its template markup never reaches the parser. Markup files
+ * ({@link MARKUP_GLOB}) add their Auro package references to
+ * `importedModules`. A read failure on one file warns and continues.
  */
 export function scanProject(cwd: string): RegistrationScan {
   const files = globSync(SOURCE_GLOB, {
@@ -652,6 +684,27 @@ function pathInPackage(specifier: string, pkg: string): string | null {
 }
 
 /**
+ * Whether `text` ends with the start of `pkg`'s name, past its scope, where a
+ * specifier can begin: at the start, after a `/`, or after `npm:`. So
+ * `@aurodesignsystem/auro-` starts `@aurodesignsystem/auro-formkit`, but
+ * `@aurodesignsystem/` alone doesn't, since it names no package.
+ */
+function startsPackageName(text: string, pkg: string): boolean {
+  const min = pkg.startsWith("@") ? pkg.indexOf("/") + 2 : 1;
+  for (let end = pkg.length - 1; end >= min; end--) {
+    const start = pkg.slice(0, end);
+    if (!text.endsWith(start)) {
+      continue;
+    }
+    const before = text.slice(0, text.length - start.length);
+    if (before === "" || before.endsWith("/") || before.endsWith("npm:")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Gets the installed components that loading `specifier` loads.
  *
  * - The package root loads every component the package ships.
@@ -664,17 +717,34 @@ function pathInPackage(specifier: string, pkg: string): string | null {
  *
  * A component registered by more than one installed package is matched
  * through each of them ({@link shipmentsOf}).
+ *
+ * A path built at runtime ends in {@link COMPUTED_MARKER}. When its fixed part
+ * stops partway through a package name, such as `@aurodesignsystem/auro-`, it
+ * could load any installed package whose name starts that way, so it counts
+ * as loading every component of each one.
  */
 function componentsLoadedBy(
   specifier: string,
   shipments: readonly Shipment[],
 ): ResolvedComponent[] {
+  const computed = specifier.endsWith(COMPUTED_MARKER);
+  const base = computed
+    ? specifier.slice(0, -COMPUTED_MARKER.length)
+    : specifier;
   const hits = shipments.flatMap((shipment) => {
-    const rest = pathInPackage(specifier, shipment.pkg);
+    const rest = pathInPackage(base, shipment.pkg);
     return rest === null ? [] : [{ shipment, rest }];
   });
   if (hits.length === 0) {
-    return [];
+    return computed
+      ? [
+          ...new Set(
+            shipments
+              .filter((shipment) => startsPackageName(base, shipment.pkg))
+              .map((shipment) => shipment.component),
+          ),
+        ]
+      : [];
   }
   // One specifier loads one package. If two package names both match, the
   // longer one is the more specific.
@@ -701,8 +771,9 @@ function componentsLoadedBy(
 /**
  * Gets the canonical tags of the components the scanned source loads, or `null` when
  * usage can't be told. That's when the scan didn't record imports, or when no
- * loaded module belongs to an installed Auro package (they may come from a CDN
- * `<script>` or a computed import). `null` means "assume every component is used".
+ * loaded module belongs to an installed Auro package (the project may load them
+ * through a bundler alias, or from files the scan doesn't read). `null` means
+ * "assume every component is used".
  */
 function usedComponents(
   components: readonly ResolvedComponent[],

@@ -840,8 +840,8 @@ test("planTagResolution: a computed import() counts as loading the package its f
      const c = import(\`\${base}/x\`);`,
   );
   assert.deepEqual(scan.importedModules, [
-    "@aurodesignsystem/auro-formkit/",
-    "./locales/",
+    "@aurodesignsystem/auro-formkit/*",
+    "./locales/*",
   ]);
   // The path names no formkit component, so every formkit component counts.
   const plan = planTagResolution(FORMKIT_SET, { scan, prefix: "seats-" });
@@ -851,6 +851,56 @@ test("planTagResolution: a computed import() counts as loading the package its f
     "auro-radio-group",
     "auro-datepicker",
   ]);
+});
+
+test("planTagResolution: a computed import() that stops partway through a package name counts as loading every package it could be", () => {
+  const button = component("auro-button", "AuroButton");
+  const scan = scanSource(
+    "src/lazy.ts",
+    `const name = "button";
+     const m = import(\`@aurodesignsystem/auro-\${name}\`);`,
+  );
+  assert.deepEqual(scan.importedModules, ["@aurodesignsystem/auro-*"]);
+  const plan = planTagResolution([button, ...FORMKIT_SET], {
+    scan,
+    prefix: "seats-",
+  });
+  assert.deepEqual(advisedTags(plan), [
+    "auro-button",
+    "auro-input",
+    "auro-radio",
+    "auro-radio-group",
+    "auro-datepicker",
+  ]);
+});
+
+test("planTagResolution: a computed path that names only the scope doesn't count as use", () => {
+  const scan = scanSource(
+    "src/lazy.ts",
+    `import "./app.css";
+     const m = import(\`@aurodesignsystem/\${name}\`);`,
+  );
+  assert.deepEqual(scan.importedModules, ["./app.css", "@aurodesignsystem/*"]);
+  // Nothing names an installed package, so usage is unknown and all are advised.
+  const plan = planTagResolution(FORMKIT_SET, { scan, prefix: "seats-" });
+  assert.equal(advisedTags(plan).length, 4);
+});
+
+test("scanSource: a concatenation of fixed strings is a complete path", () => {
+  const scan = scanSource(
+    "src/lazy.ts",
+    `const a = require("@aurodesignsystem/" + "auro-formkit/auro-input");
+     const b = import("@aurodesignsystem/auro-formkit/" + ("auro-" + kind));`,
+  );
+  assert.deepEqual(scan.importedModules, [
+    "@aurodesignsystem/auro-formkit/auro-input",
+    "@aurodesignsystem/auro-formkit/auro-*",
+  ]);
+  const plan = planTagResolution(FORMKIT_SET, {
+    scan: importsOnly("@aurodesignsystem/auro-formkit/auro-input"),
+    prefix: "seats-",
+  });
+  assert.deepEqual(advisedTags(plan), ["auro-input"]);
 });
 
 test("planTagResolution: an npm: specifier counts as use", () => {

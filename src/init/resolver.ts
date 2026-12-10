@@ -185,10 +185,11 @@ function specifierFor(pkg: string, subpath: string): string {
 }
 
 /**
- * Normalise the installed packages into a flat component list, deriving each
+ * Normalises the installed packages into a flat component list, deriving each
  * component's import specifier and flagging any tag registered by more than one
- * package. Pure and side-effect-free — the network/fs work is done upstream by
- * {@link detectInstalled} — so it can be unit-tested against synthetic manifests.
+ * package. It's pure and has no side effects, since {@link detectInstalled}
+ * does the network and file system work upstream, so it can be unit-tested
+ * against synthetic manifests.
  *
  * A package is treated as multi-component ("monorepo") when its manifest registers
  * more than one element. Each component imports from the package entry point that
@@ -200,10 +201,11 @@ function specifierFor(pkg: string, subpath: string): string {
  * package from `<pkg>/<tag>`.
  *
  * A tag registered by more than one installed package (the legacy standalone vs
- * `auro-formkit` monorepo overlap) is **grounded once** — the first-detected
- * package wins — and every colliding package is recorded in `duplicates` so the
- * command warns which packages the tag came from. Detection order follows the
- * installed order, so the winner is deterministic.
+ * `auro-formkit` monorepo overlap) is **grounded once**, from the first package
+ * detected. Every colliding package is recorded in `duplicates` so the command
+ * warns which packages the tag came from, and each later package's import path
+ * is kept on the winner as `alsoShippedBy`. Detection follows the installed
+ * order, so the winner is deterministic.
  */
 export function resolveComponents(
   installed: readonly InstalledComponent[],
