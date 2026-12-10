@@ -153,6 +153,14 @@ export interface RegistrationScan {
    * warn when a default registration is grounded under a custom prefix.
    */
   defaultRegistrations?: string[];
+  /**
+   * Every module specifier the source loads at runtime with a static string:
+   * `import`/`export ... from` declarations (side-effect imports included,
+   * type-only ones excluded), and `import('<x>')` / `require('<x>')` calls.
+   * The planner reads it to tell which installed components the project uses.
+   * Optional so callers may omit it; when absent, usage is treated as unknown.
+   */
+  importedModules?: string[];
   warnings: string[];
 }
 
@@ -193,8 +201,10 @@ function staticTag(arg: ts.Expression | undefined): string | null {
  * `defaultRegistrations`, never warned, since the tag is known (the component's
  * `auro-*` tag). Any `.register(...)` whose tag is a template with substitutions,
  * an identifier, a call, or a spread is warned and skipped — the scan never
- * guesses a computed tag. A parse failure warns and yields no matches for that
- * file rather than throwing.
+ * guesses a computed tag. It also records every module the source loads with a
+ * static specifier (`importedModules`), so the planner can tell which installed
+ * components the project uses. A parse failure warns and yields no matches for
+ * that file rather than throwing.
  *
  * `scriptKind` defaults to the one inferred from `filePath`'s extension; callers
  * that feed extracted source under a different-looking path (e.g. a Svelte
@@ -207,6 +217,7 @@ export function scanSource(
 ): RegistrationScan {
   const matches: RegistrationMatch[] = [];
   const defaultRegistrations: string[] = [];
+  const importedModules: string[] = [];
   const warnings: string[] = [];
 
   let sourceFile: ts.SourceFile;
@@ -222,11 +233,16 @@ export function scanSource(
     return {
       matches,
       defaultRegistrations,
+      importedModules,
       warnings: [`${filePath}: could not be parsed; skipped.`],
     };
   }
 
   const visit = (node: ts.Node): void => {
+    const loaded = loadedModule(node);
+    if (loaded !== null) {
+      importedModules.push(loaded);
+    }
     if (
       ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&
@@ -258,7 +274,32 @@ export function scanSource(
   };
   visit(sourceFile);
 
-  return { matches, defaultRegistrations, warnings };
+  return { matches, defaultRegistrations, importedModules, warnings };
+}
+
+/**
+ * The module specifier `node` loads at runtime, when it is a static string: an
+ * `import`/`export ... from` declaration (including a bare side-effect import)
+ * that is not type-only, or an `import('<x>')` / `require('<x>')` call. Else
+ * `null`. A type-only import loads nothing, so it is not evidence of use.
+ */
+function loadedModule(node: ts.Node): string | null {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+    const typeOnly = ts.isImportDeclaration(node)
+      ? node.importClause?.isTypeOnly === true
+      : node.isTypeOnly;
+    return !typeOnly && node.moduleSpecifier
+      ? staticTag(node.moduleSpecifier)
+      : null;
+  }
+  if (
+    ts.isCallExpression(node) &&
+    (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+      (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+  ) {
+    return staticTag(node.arguments[0]);
+  }
+  return null;
 }
 
 /** One extracted Svelte `<script>` block: its inner source and its language. */
@@ -321,10 +362,12 @@ export function scanProject(cwd: string): RegistrationScan {
 
   const matches: RegistrationMatch[] = [];
   const defaultRegistrations: string[] = [];
+  const importedModules: string[] = [];
   const warnings: string[] = [];
   const collect = (scan: RegistrationScan): void => {
     matches.push(...scan.matches);
     defaultRegistrations.push(...(scan.defaultRegistrations ?? []));
+    importedModules.push(...(scan.importedModules ?? []));
     warnings.push(...scan.warnings);
   };
 
@@ -344,7 +387,7 @@ export function scanProject(cwd: string): RegistrationScan {
       collect(scanSource(file, source));
     }
   }
-  return { matches, defaultRegistrations, warnings };
+  return { matches, defaultRegistrations, importedModules, warnings };
 }
 
 // ---------------------------------------------------------------------------
@@ -468,6 +511,65 @@ function reconcileRegistrations(
   return { overrides, defaultRegistered, warnings };
 }
 
+/**
+ * The first path segment under `component.pkg` that loads it: `auro-checkbox`
+ * for `<formkit>/auro-checkbox/class` (shared by `auro-checkbox` and
+ * `auro-checkbox-group`), or `null` when its import path is the package root.
+ */
+function packageSubpath(component: ResolvedComponent): string | null {
+  const prefix = `${component.pkg}/`;
+  return component.importPath.startsWith(prefix)
+    ? component.importPath.slice(prefix.length).split("/")[0]
+    : null;
+}
+
+/**
+ * Whether loading `specifier` loads `component`. The package root, or any path
+ * under a single-component package, loads it. Under a multi-component package
+ * (auro-formkit) only the component's own subpath does — the segment its import
+ * path uses, or its tag — so `<formkit>/auro-input` loads `auro-input` and not
+ * `auro-radio`.
+ */
+function loadsComponent(
+  specifier: string,
+  component: ResolvedComponent,
+): boolean {
+  const { pkg } = component;
+  if (specifier === pkg) {
+    return true;
+  }
+  if (!specifier.startsWith(`${pkg}/`)) {
+    return false;
+  }
+  if (!component.isMonorepo) {
+    return true;
+  }
+  const segment = specifier.slice(pkg.length + 1).split("/")[0];
+  return segment === component.tagName || segment === packageSubpath(component);
+}
+
+/**
+ * The canonical tags of the components the scanned source loads, or `null` when
+ * usage can't be told: the scan didn't record imports, or the source loads none
+ * of the installed Auro packages at all (they may come from a CDN `<script>` or a
+ * computed import). `null` means "assume every component is used".
+ */
+function usedComponents(
+  components: readonly ResolvedComponent[],
+  importedModules: readonly string[] | undefined,
+): Set<string> | null {
+  if (importedModules === undefined) {
+    return null;
+  }
+  const used = new Set<string>();
+  for (const component of components) {
+    if (importedModules.some((s) => loadsComponent(s, component))) {
+      used.add(component.tagName);
+    }
+  }
+  return used.size > 0 ? used : null;
+}
+
 /** Options controlling {@link planTagResolution}. */
 export interface PlanOptions {
   /** The loaded `auro.config.json`, if the project has one. */
@@ -565,6 +667,8 @@ export function planTagResolution(
   // Bare `auro-*` groundings — surfaced in a yellow banner (see the
   // TagResolutionPlan.noPrefixWarnings doc).
   const noPrefixWarnings: string[] = [];
+  // Components the source loads; `null` = unknown, so every one counts as used.
+  const used = usedComponents(components, scan?.importedModules);
 
   for (const component of components) {
     const tag = component.tagName;
@@ -593,7 +697,10 @@ export function planTagResolution(
       noPrefixWarnings.push(
         `${tag}: no custom prefix — grounding it under its bare 'auro-*' tag. Pass a prefix to avoid registration collisions.`,
       );
-    } else if (!reconciled.defaultRegistered.has(tag)) {
+    } else if (
+      !reconciled.defaultRegistered.has(tag) &&
+      (used === null || used.has(tag))
+    ) {
       // The prefix produced a custom tag, but nothing in the consumer's source
       // corroborates it — no scan match (those `continue` above) and no detected
       // no-arg default register() (that case is warned specifically below). Auro
@@ -603,6 +710,11 @@ export function planTagResolution(
       // IntelliSense silently matches nothing. We cannot see auto-registration
       // statically, so advise (never guess): name the exact call that makes the
       // app agree with the grounding.
+      //
+      // Only for a component the source loads: a component the project never
+      // imports (most of auro-formkit, for a team using a few of its fields) has
+      // no runtime tag to mismatch. It stays grounded under the prefix, so the
+      // generated files are ready if the project starts using it.
       reconciliationWarnings.push(
         `${tag}: grounded as '<${resolved}>' from the '${effectiveDefault}' prefix, but no register('${resolved}') was found in your source. If ${component.declaration.name} is registered under a different tag (e.g. the default '<${tag}>' from a side-effect import), IntelliSense will not match your markup — call ${component.declaration.name}.register('${resolved}') so your app matches the generated tags.`,
       );
