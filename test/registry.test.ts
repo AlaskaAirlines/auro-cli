@@ -596,3 +596,124 @@ test("planTagResolution: a default register() at the bare canonical tag does not
     "no mismatch warning when the default tag is what we grounded",
   );
 });
+
+// ---------------------------------------------------------------------------
+// Usage-scoped reconciliation advisories (AB#1696075)
+// ---------------------------------------------------------------------------
+
+/** A formkit-member ResolvedComponent, importable from `<FORMKIT>/<dir>/class`. */
+function formkitComponent(
+  tagName: string,
+  className: string,
+  dir = tagName,
+): ResolvedComponent {
+  return component(tagName, className, {
+    pkg: FORMKIT,
+    importPath: `${FORMKIT}/${dir}/class`,
+    isMonorepo: true,
+  });
+}
+
+const FORMKIT_SET = [
+  formkitComponent("auro-input", "AuroInput"),
+  formkitComponent("auro-radio", "AuroRadio"),
+  formkitComponent("auro-radio-group", "AuroRadioGroup", "auro-radio"),
+  formkitComponent("auro-datepicker", "AuroDatePicker"),
+];
+
+/** The canonical tags named by the "no register() found" advisories. */
+function advisedTags(plan: ReturnType<typeof planTagResolution>): string[] {
+  return plan.reconciliationWarnings
+    .filter((w) => w.includes("was found in your source"))
+    .map((w) => w.slice(0, w.indexOf(":")));
+}
+
+test("planTagResolution: formkit components the project never imports are not advised", async (t) => {
+  const cwd = await tempCwd(t);
+  // SeatsUI shape: one formkit component imported and registered under the
+  // team prefix; the rest of the installed formkit set is never imported.
+  await writeSource(
+    cwd,
+    "src/register.ts",
+    `import { AuroInput } from "@aurodesignsystem/auro-formkit/auro-input/class";
+     AuroInput.register("seats-input");`,
+  );
+  const plan = planTagResolution(FORMKIT_SET, {
+    scan: scanProject(cwd),
+    prefix: "seats-",
+  });
+  assert.equal(plan.resolvedTags.get("auro-radio"), "seats-radio");
+  assert.equal(plan.resolvedTags.get("auro-datepicker"), "seats-datepicker");
+  assert.deepEqual(advisedTags(plan), [], "unused components are not advised");
+});
+
+test("planTagResolution: a used formkit component with no register() is still advised", async (t) => {
+  const cwd = await tempCwd(t);
+  // auro-input is registered; auro-datepicker is loaded by class import and
+  // auro-radio by side-effect import, but neither calls register('seats-*').
+  await writeSource(
+    cwd,
+    "src/register.ts",
+    `import { AuroInput } from "@aurodesignsystem/auro-formkit/auro-input/class";
+     import { AuroDatePicker } from "@aurodesignsystem/auro-formkit/auro-datepicker/class";
+     import "@aurodesignsystem/auro-formkit/auro-radio";
+     AuroInput.register("seats-input");
+     export { AuroDatePicker };`,
+  );
+  const plan = planTagResolution(FORMKIT_SET, {
+    scan: scanProject(cwd),
+    prefix: "seats-",
+  });
+  // The auro-radio subpath registers both auro-radio and auro-radio-group.
+  assert.deepEqual(advisedTags(plan), [
+    "auro-radio",
+    "auro-radio-group",
+    "auro-datepicker",
+  ]);
+});
+
+test("planTagResolution: a standalone package's root side-effect import counts as use", async (t) => {
+  const cwd = await tempCwd(t);
+  await writeSource(cwd, "src/main.js", `import "${BUTTON}";`);
+  const components = [
+    component("auro-button", "AuroButton"),
+    formkitComponent("auro-input", "AuroInput"),
+  ];
+  const plan = planTagResolution(components, {
+    scan: scanProject(cwd),
+    prefix: "myapp-",
+  });
+  assert.deepEqual(advisedTags(plan), ["auro-button"]);
+});
+
+test("planTagResolution: dynamic import() and require() count as use; type-only imports do not", () => {
+  const scan = scanSource(
+    "src/lazy.ts",
+    `import type { AuroRadio } from "@aurodesignsystem/auro-formkit/auro-radio/class";
+     const load = () => import("@aurodesignsystem/auro-formkit/auro-input");
+     const { AuroDatePicker } = require("@aurodesignsystem/auro-formkit/auro-datepicker/class");`,
+  );
+  assert.deepEqual(scan.importedModules, [
+    "@aurodesignsystem/auro-formkit/auro-input",
+    "@aurodesignsystem/auro-formkit/auro-datepicker/class",
+  ]);
+  const plan = planTagResolution(FORMKIT_SET, { scan, prefix: "seats-" });
+  assert.deepEqual(advisedTags(plan), ["auro-input", "auro-datepicker"]);
+});
+
+test("planTagResolution: with no Auro import in source, every prefixed component is still advised", async (t) => {
+  const cwd = await tempCwd(t);
+  // Nothing imports an installed Auro package (e.g. they load from a CDN), so
+  // usage can't be told statically: keep advising every component.
+  await writeSource(cwd, "src/main.js", `import "./styles.css";`);
+  const plan = planTagResolution(FORMKIT_SET, {
+    scan: scanProject(cwd),
+    prefix: "seats-",
+  });
+  assert.deepEqual(advisedTags(plan), [
+    "auro-input",
+    "auro-radio",
+    "auro-radio-group",
+    "auro-datepicker",
+  ]);
+});
