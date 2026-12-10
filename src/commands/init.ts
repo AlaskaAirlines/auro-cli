@@ -9,7 +9,9 @@
  * precedence (`registry.ts`), render the grounding files (`generator.ts`), then
  * write them and persist the config. It owns the two policy concerns the pure
  * planner deliberately excludes: the interactive prefix prompt/confirm and the
- * non-interactive TTY/CI guard.
+ * non-interactive TTY/CI guard. A project's own `AGENTS.md`/`CLAUDE.md` content
+ * is never replaced: init adds or refreshes an Auro section in each
+ * (`groundingMerge.ts`), and `--reset` takes it back out.
  *
  * Its generated files are committed artifacts — `auro.config.json` and the rest
  * are meant to be checked in so regeneration is deterministic across a team and in
@@ -50,6 +52,12 @@ import {
 } from "#init/editors/write.js";
 import { groundingFiles } from "#init/generator.js";
 import { findIgnored, unignore } from "#init/gitignore.js";
+import {
+  type GroundingDecision,
+  groundingFilesShareOneFile,
+  planAgentsMd,
+  planClaudeMd,
+} from "#init/groundingMerge.js";
 import { AGENTS_FILENAME, CLAUDE_FILENAME } from "#init/layout.js";
 import {
   detectLegacyFormkit,
@@ -425,12 +433,104 @@ async function reportOutdated(components: ResolvedComponent[]): Promise<void> {
   console.error(renderOutdatedBanner(outdated));
 }
 
+/** Read a file, or `null` when it doesn't exist. */
+async function readIfExists(file: string): Promise<string | null> {
+  try {
+    return await fs.readFile(file, "utf-8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Decide how each grounding file lands on a project that may already have its
+ * own `CLAUDE.md`/`AGENTS.md` (see `groundingMerge.ts`). Neither is ever
+ * replaced: each gets an Auro section added or refreshed, and the team's own
+ * content is kept as is. When `CLAUDE.md` and `AGENTS.md` are one file (a
+ * symlink either way, or a hard link), only `AGENTS.md` is planned: writing both
+ * would overwrite one with the other. Exits on a file it can't read.
+ */
+async function planGroundingWrites(
+  cwd: string,
+  components: ResolvedComponent[],
+  resolvedTags: ReadonlyMap<string, string>,
+): Promise<GroundingDecision[]> {
+  const shareOneFile = groundingFilesShareOneFile(cwd);
+  const decisions: GroundingDecision[] = [];
+  for (const file of groundingFiles(components, resolvedTags)) {
+    if (shareOneFile && file.filename === CLAUDE_FILENAME) {
+      decisions.push({
+        filename: file.filename,
+        action: "linked",
+        ownsFile: false,
+      });
+      continue;
+    }
+    let existing: string | null;
+    try {
+      existing = await readIfExists(path.join(cwd, file.filename));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`Cannot read ${file.filename}: ${message}`);
+      process.exit(1);
+    }
+    decisions.push(
+      file.filename === CLAUDE_FILENAME
+        ? planClaudeMd(existing)
+        : planAgentsMd(existing, file.contents),
+    );
+  }
+  return decisions;
+}
+
+/**
+ * Summarize the grounding-file outcomes for the success line: the files that
+ * are entirely Auro's, plus a note for each team file the Auro section was
+ * added to or refreshed in, and each one left as is.
+ */
+function describeGroundingWrites(writes: GroundingDecision[]): {
+  written: string[];
+  notes: string[];
+} {
+  const written: string[] = [];
+  const notes: string[] = [];
+  for (const { filename, action, ownsFile } of writes) {
+    if (ownsFile) {
+      written.push(filename);
+    } else if (action === "append") {
+      notes.push(`Added an Auro section to the end of your ${filename}`);
+    } else if (action === "refresh") {
+      notes.push(`Updated the Auro section in your ${filename}`);
+    } else if (action === "unchanged") {
+      notes.push(`${filename} already imports ${AGENTS_FILENAME}, left as is`);
+    } else if (action === "linked") {
+      notes.push(
+        `${filename} is the same file as ${AGENTS_FILENAME}, so it shares that Auro section`,
+      );
+    }
+  }
+  return { written, notes };
+}
+
+/** Join names as `a`, `a and b`, or `a, b, and c`. */
+function joinList(items: string[]): string {
+  if (items.length <= 2) {
+    return items.join(" and ");
+  }
+  return `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
+}
+
 /**
  * Generate and write the grounding files for the installed Auro components. See
  * the module header for the detect → plan → generate → write pipeline. Exits
  * non-zero on a malformed config, an unresolvable prefix in a non-interactive
- * run, or a write failure; warns (never guesses) on unresolvable registrations,
- * bare `auro-*` fallbacks, and cross-package duplicate tags.
+ * run, an unreadable `AGENTS.md` or `CLAUDE.md`, or a write failure; warns
+ * (never guesses) on unresolvable registrations, bare `auro-*` fallbacks,
+ * cross-package duplicate tags, and a grounding file whose Auro section markers
+ * are broken.
  */
 export async function runInit(options: InitOptions): Promise<void> {
   const cwd = process.cwd();
@@ -552,11 +652,25 @@ export async function runInit(options: InitOptions): Promise<void> {
   const editorSelection = await resolveEditorTargets(cwd, options, config);
   plan.config.init.editors = editorSelection;
 
+  // Existing CLAUDE.md/AGENTS.md content is the team's own: add an Auro section
+  // to it rather than overwrite it.
+  const groundingWrites = await planGroundingWrites(
+    cwd,
+    components,
+    plan.resolvedTags,
+  );
+
   const writeSpinner = ora("Writing generated files...").start();
   let editorReport: EditorWriteReport = { written: [], warnings: [] };
   try {
-    for (const file of groundingFiles(components, plan.resolvedTags)) {
-      await fs.writeFile(path.join(cwd, file.filename), file.contents, "utf-8");
+    for (const write of groundingWrites) {
+      if (write.contents !== undefined) {
+        await fs.writeFile(
+          path.join(cwd, write.filename),
+          write.contents,
+          "utf-8",
+        );
+      }
     }
     // Write + wire the enabled editor artifacts (no-op when all targets are off).
     editorReport = await writeEditorArtifacts(
@@ -571,8 +685,10 @@ export async function runInit(options: InitOptions): Promise<void> {
       editorReport.written.length > 0
         ? ` Editor IntelliSense: ${editorReport.written.join(", ")}.`
         : "";
+    const { written, notes } = describeGroundingWrites(groundingWrites);
+    const groundingNote = notes.map((note) => ` ${note}.`).join("");
     writeSpinner.succeed(
-      `Wrote ${AGENTS_FILENAME}, ${CLAUDE_FILENAME}, and ${CONFIG_FILENAME} for ${components.length} component(s).${editorNote}`,
+      `Wrote ${joinList([...written, CONFIG_FILENAME])} for ${components.length} component(s).${groundingNote}${editorNote}`,
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -586,6 +702,13 @@ export async function runInit(options: InitOptions): Promise<void> {
   // the manual one-liner already baked in.
   for (const warning of editorReport.warnings) {
     console.error(`⚠ ${warning}`);
+  }
+  for (const { filename, action } of groundingWrites) {
+    if (action === "malformed") {
+      console.error(
+        `⚠ Left ${filename} as is: its auro-init section markers are incomplete or repeated. Keep exactly one start and one end marker, or delete both, then re-run auro init.`,
+      );
+    }
   }
   for (const warning of plan.warnings) {
     console.error(`⚠ ${warning}`);
@@ -698,10 +821,13 @@ export async function runInit(options: InitOptions): Promise<void> {
   // and CI share one deterministic set; a `.gitignore` rule (commonly `.vscode/`)
   // silently drops one from version control. Detect any ignored path and — with
   // consent — append the negations that keep it tracked. Advisory: never fails.
+  // Only grounding files that hold nothing but Auro's content count. One with
+  // the team's own content is theirs, so an ignore rule on it is theirs too.
   const touched = [
     ...new Set([
-      AGENTS_FILENAME,
-      CLAUDE_FILENAME,
+      ...groundingWrites
+        .filter(({ ownsFile }) => ownsFile)
+        .map(({ filename }) => filename),
       CONFIG_FILENAME,
       ...editorReport.written,
     ]),
@@ -805,8 +931,8 @@ async function runReset(cwd: string, options: InitOptions): Promise<void> {
   const plan = planReset(cwd);
 
   if (isEmptyResetPlan(plan)) {
-    // Nothing of ours on disk. Still surface skips (e.g. a hand-edited AGENTS.md)
-    // so the user understands why an expected file was left alone.
+    // Nothing of ours on disk. Still surface skips (e.g. broken Auro section
+    // markers) so the user understands why an expected file was left alone.
     console.log("Nothing to reset — no `auro init` output found.");
     for (const skip of plan.filesToSkip) {
       console.error(`⚠ Left ${skip.path} in place: ${skip.reason}.`);
@@ -820,7 +946,11 @@ async function runReset(cwd: string, options: InitOptions): Promise<void> {
     console.log(`  • remove ${file}`);
   }
   for (const unmerge of plan.unmerges) {
-    console.log(`  • remove the Auro entry from ${unmerge.path}`);
+    console.log(
+      unmerge.path === CLAUDE_FILENAME || unmerge.path === AGENTS_FILENAME
+        ? `  • remove the Auro section from ${unmerge.path}`
+        : `  • remove the Auro entry from ${unmerge.path}`,
+    );
   }
   for (const dir of plan.dirsToPrune) {
     console.log(`  • remove ${dir}/ if it is left empty`);

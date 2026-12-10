@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { type TestContext, test } from "node:test";
@@ -7,6 +14,11 @@ import inquirer from "inquirer";
 import { simpleGit } from "simple-git";
 import { isValidCustomTag, runInit } from "../src/commands/init.ts";
 import { findIgnored } from "../src/init/gitignore.ts";
+import {
+  AURO_SECTION_END,
+  AURO_SECTION_START,
+  GROUNDING_MARKER,
+} from "../src/init/layout.ts";
 import {
   captureWrite,
   ExitError,
@@ -1601,4 +1613,347 @@ test("isValidCustomTag accepts valid custom-element names and rejects the rest",
   assert.equal(typeof isValidCustomTag("button"), "string");
   assert.equal(typeof isValidCustomTag("1-thing"), "string");
   assert.equal(typeof isValidCustomTag("nav menu"), "string");
+});
+
+// --- Existing CLAUDE.md / AGENTS.md (AB#1694853) ---------------------------
+
+const TEAM_CLAUDE_MD =
+  "# Team conventions\r\n\r\n- Run `npm test` before pushing.  \r\n";
+const HAND_AGENTS_MD =
+  "# Our agents guide\n\nHand-written; not from auro init.\n";
+
+/** Editor targets off, so these runs only touch the grounding files + config. */
+const NO_EDITORS = {
+  vscode: false,
+  jsx: false,
+  svelte: false,
+  cssSnippets: false,
+} as const;
+
+/**
+ * A one-component project with mocks for a clean run, returning a getter for
+ * everything written to stderr (spinner lines + warnings).
+ */
+async function groundingProject(t: TestContext): Promise<{
+  cwd: string;
+  stderr: () => string;
+}> {
+  const cwd = await tempCwd(t);
+  await installLocalPackage(
+    cwd,
+    "@aurodesignsystem/auro-button",
+    "1.0.0",
+    elementManifest("auro-button"),
+  );
+  t.mock.method(process, "cwd", () => cwd);
+  t.mock.method(process, "exit", () => {
+    throw new Error("should not exit on success");
+  });
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("init must not hit the network");
+  });
+  return { cwd, stderr: captureWrite(t, process.stderr) };
+}
+
+/** The Auro section holding `body`, in line ending `eol`. */
+function auroSection(body: string, eol = "\n"): string {
+  return `${AURO_SECTION_START}${eol}${body.trimEnd().split("\n").join(eol)}${eol}${AURO_SECTION_END}${eol}`;
+}
+
+/** The Auro section init adds to CLAUDE.md. */
+const IMPORT_SECTION = auroSection("@AGENTS.md");
+
+/** The text of `contents` before its Auro section, which must be the team's. */
+function beforeSection(contents: string): string {
+  return contents.slice(0, contents.indexOf(AURO_SECTION_START));
+}
+
+/** Record the name of every prompt asked, answering each with its default. */
+function recordPrompts(t: TestContext): string[] {
+  const asked: string[] = [];
+  t.mock.method(
+    inquirer,
+    "prompt",
+    async (questions: Array<{ name: string; default?: unknown }>) => {
+      const answers: Record<string, unknown> = {};
+      for (const question of questions) {
+        asked.push(question.name);
+        answers[question.name] =
+          question.name === "customize" ? false : question.default;
+      }
+      return answers;
+    },
+  );
+  return asked;
+}
+
+/** Link `<cwd>/<from>` to `<cwd>/<to>`; skips the test where the OS refuses. */
+async function linkFile(
+  t: TestContext,
+  cwd: string,
+  from: string,
+  to: string,
+): Promise<boolean> {
+  try {
+    await symlink(to, path.join(cwd, from));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EPERM") {
+      t.skip("this OS needs extra privileges to create symlinks");
+      return false;
+    }
+    throw error;
+  }
+}
+
+test("fresh project: AGENTS.md and CLAUDE.md hold only the Auro section", async (t) => {
+  const { cwd, stderr } = await groundingProject(t);
+
+  await runInit({ prefix: "myapp-", offline: true, ...NO_EDITORS });
+
+  const agents = await readOutput(cwd, "AGENTS.md");
+  assert.ok(agents.startsWith(`${AURO_SECTION_START}\n# Auro Design System`));
+  assert.ok(agents.endsWith(`${AURO_SECTION_END}\n`));
+  assert.equal(await readOutput(cwd, "CLAUDE.md"), IMPORT_SECTION);
+  assert.match(
+    stderr(),
+    /Wrote AGENTS\.md, CLAUDE\.md, and auro\.config\.json for 1 component\(s\)\./u,
+  );
+});
+
+test("new output never carries the marker released --reset deletes on", async (t) => {
+  const { cwd } = await groundingProject(t);
+  await writeFile(path.join(cwd, "AGENTS.md"), HAND_AGENTS_MD);
+
+  await runInit({ prefix: "myapp-", offline: true, yes: true, ...NO_EDITORS });
+
+  // A teammate on a released auro-cli would otherwise delete the team's file.
+  assert.ok(!(await readOutput(cwd, "AGENTS.md")).includes(GROUNDING_MARKER));
+});
+
+for (const [label, options] of [
+  ["an interactive run", {}],
+  ["a --yes run", { yes: true }],
+] as const) {
+  test(`existing CLAUDE.md and AGENTS.md: ${label} keeps both and adds an Auro section to each, with no prompt`, async (t) => {
+    const { cwd, stderr } = await groundingProject(t);
+    await writeFile(path.join(cwd, "CLAUDE.md"), TEAM_CLAUDE_MD);
+    await writeFile(path.join(cwd, "AGENTS.md"), HAND_AGENTS_MD);
+    forceInteractive(t);
+    const asked = recordPrompts(t);
+
+    await runInit({
+      prefix: "myapp-",
+      offline: true,
+      ...options,
+      ...NO_EDITORS,
+    });
+
+    const claude = await readOutput(cwd, "CLAUDE.md");
+    assert.equal(
+      claude,
+      `${TEAM_CLAUDE_MD}\r\n${auroSection("@AGENTS.md", "\r\n")}`,
+    );
+    const agents = await readOutput(cwd, "AGENTS.md");
+    assert.equal(beforeSection(agents), `${HAND_AGENTS_MD}\n`);
+    assert.match(agents, /# Auro Design System/u);
+    assert.ok(!asked.includes("overwrite"), "no replace prompt");
+    const out = stderr();
+    assert.match(out, /Added an Auro section to the end of your AGENTS\.md\./u);
+    assert.match(out, /Added an Auro section to the end of your CLAUDE\.md\./u);
+    assert.doesNotMatch(out, /⚠ Left (?:AGENTS|CLAUDE)\.md/u);
+  });
+}
+
+test("re-running init on team files changes nothing", async (t) => {
+  const { cwd, stderr } = await groundingProject(t);
+  await writeFile(path.join(cwd, "CLAUDE.md"), TEAM_CLAUDE_MD);
+  await writeFile(path.join(cwd, "AGENTS.md"), HAND_AGENTS_MD);
+  const run = () =>
+    runInit({ prefix: "myapp-", offline: true, yes: true, ...NO_EDITORS });
+
+  await run();
+  const claude = await readOutput(cwd, "CLAUDE.md");
+  const agents = await readOutput(cwd, "AGENTS.md");
+  await run();
+
+  assert.equal(await readOutput(cwd, "CLAUDE.md"), claude);
+  assert.equal(await readOutput(cwd, "AGENTS.md"), agents);
+  assert.match(stderr(), /Updated the Auro section in your AGENTS\.md\./u);
+});
+
+test("a re-run replaces a stale Auro section and keeps the team's edits around it", async (t) => {
+  const { cwd } = await groundingProject(t);
+  await writeFile(
+    path.join(cwd, "AGENTS.md"),
+    `Intro.\n\n${auroSection("Stale grounding.")}\nNotes added after init.\n`,
+  );
+
+  await runInit({ prefix: "myapp-", offline: true, yes: true, ...NO_EDITORS });
+
+  const agents = await readOutput(cwd, "AGENTS.md");
+  assert.ok(agents.startsWith(`Intro.\n\n${AURO_SECTION_START}\n`));
+  assert.ok(
+    agents.endsWith(`${AURO_SECTION_END}\n\nNotes added after init.\n`),
+  );
+  assert.doesNotMatch(agents, /Stale grounding/u);
+  assert.match(agents, /auro-button/u);
+});
+
+test("init then --reset puts team CLAUDE.md and AGENTS.md back byte for byte", async (t) => {
+  const { cwd } = await groundingProject(t);
+  await writeFile(path.join(cwd, "CLAUDE.md"), TEAM_CLAUDE_MD);
+  await writeFile(path.join(cwd, "AGENTS.md"), HAND_AGENTS_MD);
+
+  await runInit({ prefix: "myapp-", offline: true, yes: true, ...NO_EDITORS });
+  await runInit({ reset: true, yes: true });
+
+  assert.equal(await readOutput(cwd, "CLAUDE.md"), TEAM_CLAUDE_MD);
+  assert.equal(await readOutput(cwd, "AGENTS.md"), HAND_AGENTS_MD);
+});
+
+test("init then --reset on a fresh project removes both grounding files", async (t) => {
+  const { cwd } = await groundingProject(t);
+
+  await runInit({ prefix: "myapp-", offline: true, yes: true, ...NO_EDITORS });
+  await runInit({ reset: true, yes: true });
+
+  await assert.rejects(readOutput(cwd, "CLAUDE.md"), { code: "ENOENT" });
+  await assert.rejects(readOutput(cwd, "AGENTS.md"), { code: "ENOENT" });
+});
+
+test("an AGENTS.md from a release before the section format is converted to the section", async (t) => {
+  const { cwd, stderr } = await groundingProject(t);
+  await writeFile(
+    path.join(cwd, "AGENTS.md"),
+    `# Auro Design System — AI Assistant Grounding\n\n<!-- ${GROUNDING_MARKER}. Do not edit by hand. -->\n\nStale component list.\n`,
+  );
+  await writeFile(path.join(cwd, "CLAUDE.md"), "@AGENTS.md\n");
+
+  await runInit({ prefix: "myapp-", offline: true, yes: true, ...NO_EDITORS });
+
+  const agents = await readOutput(cwd, "AGENTS.md");
+  assert.ok(agents.startsWith(AURO_SECTION_START));
+  assert.doesNotMatch(agents, /Stale component list/u);
+  assert.ok(!agents.includes(GROUNDING_MARKER));
+  // The old thin CLAUDE.md already imports AGENTS.md.
+  assert.equal(await readOutput(cwd, "CLAUDE.md"), "@AGENTS.md\n");
+  const out = stderr();
+  assert.match(out, /Wrote AGENTS\.md and auro\.config\.json/u);
+  assert.match(out, /CLAUDE\.md already imports AGENTS\.md, left as is\./u);
+});
+
+test("a CLAUDE.md that already imports AGENTS.md is left byte for byte", async (t) => {
+  const { cwd } = await groundingProject(t);
+  const own = "# Team\n\n@AGENTS.md\n";
+  await writeFile(path.join(cwd, "CLAUDE.md"), own);
+
+  await runInit({ prefix: "myapp-", offline: true, yes: true, ...NO_EDITORS });
+  assert.equal(await readOutput(cwd, "CLAUDE.md"), own);
+  await runInit({ reset: true, yes: true });
+  assert.equal(await readOutput(cwd, "CLAUDE.md"), own);
+});
+
+for (const [label, from, to, team] of [
+  [
+    "CLAUDE.md symlinked to AGENTS.md",
+    "CLAUDE.md",
+    "AGENTS.md",
+    HAND_AGENTS_MD,
+  ],
+  [
+    "AGENTS.md symlinked to CLAUDE.md",
+    "AGENTS.md",
+    "CLAUDE.md",
+    TEAM_CLAUDE_MD,
+  ],
+] as const) {
+  test(`${label}: the shared file gets one Auro section, and --reset takes it back out`, async (t) => {
+    const { cwd, stderr } = await groundingProject(t);
+    await writeFile(path.join(cwd, to), team);
+    if (!(await linkFile(t, cwd, from, to))) {
+      return;
+    }
+    const run = () =>
+      runInit({ prefix: "myapp-", offline: true, yes: true, ...NO_EDITORS });
+
+    await run();
+    const shared = await readOutput(cwd, to);
+    assert.equal(
+      beforeSection(shared),
+      team.endsWith("\r\n") ? `${team}\r\n` : `${team}\n`,
+    );
+    assert.equal(shared.split(AURO_SECTION_START).length, 2, "one section");
+    assert.doesNotMatch(shared, /^@AGENTS\.md/mu);
+    assert.ok((await lstat(path.join(cwd, from))).isSymbolicLink());
+    assert.match(
+      stderr(),
+      /CLAUDE\.md is the same file as AGENTS\.md, so it shares that Auro section\./u,
+    );
+
+    await run();
+    assert.equal(await readOutput(cwd, to), shared, "a re-run is stable");
+
+    await runInit({ reset: true, yes: true });
+    assert.equal(await readOutput(cwd, to), team);
+    assert.ok((await lstat(path.join(cwd, from))).isSymbolicLink());
+  });
+}
+
+test("broken section markers leave the file as is and warn", async (t) => {
+  const { cwd, stderr } = await groundingProject(t);
+  const broken = `${HAND_AGENTS_MD}${AURO_SECTION_START}\nno end marker\n`;
+  await writeFile(path.join(cwd, "AGENTS.md"), broken);
+
+  await runInit({ prefix: "myapp-", offline: true, yes: true, ...NO_EDITORS });
+
+  assert.equal(await readOutput(cwd, "AGENTS.md"), broken);
+  assert.match(
+    stderr(),
+    /⚠ Left AGENTS\.md as is: its auro-init section markers are incomplete or repeated\./u,
+  );
+});
+
+test("--yes doesn't un-ignore a git-ignored team AGENTS.md or CLAUDE.md", async (t) => {
+  const { cwd, stderr } = await groundingProject(t);
+  await simpleGit({ baseDir: cwd }).init();
+  const ignoreRules = "AGENTS.md\nCLAUDE.md\n";
+  await writeFile(path.join(cwd, ".gitignore"), ignoreRules);
+  await writeFile(path.join(cwd, "AGENTS.md"), HAND_AGENTS_MD);
+  await writeFile(path.join(cwd, "CLAUDE.md"), TEAM_CLAUDE_MD);
+
+  await runInit({ prefix: "myapp-", offline: true, yes: true, ...NO_EDITORS });
+
+  assert.equal(await readOutput(cwd, ".gitignore"), ignoreRules);
+  assert.doesNotMatch(stderr(), /git-ignored and won't be committed/u);
+  assert.deepEqual(await findIgnored(cwd, ["AGENTS.md", "CLAUDE.md"]), [
+    "AGENTS.md",
+    "CLAUDE.md",
+  ]);
+});
+
+test("--yes still un-ignores a git-ignored AGENTS.md that init created", async (t) => {
+  const { cwd, stderr } = await groundingProject(t);
+  await simpleGit({ baseDir: cwd }).init();
+  await writeFile(path.join(cwd, ".gitignore"), "AGENTS.md\n");
+
+  await runInit({ prefix: "myapp-", offline: true, yes: true, ...NO_EDITORS });
+
+  assert.match(stderr(), /Un-ignored \d+ file\(s\)/u);
+  assert.deepEqual(await findIgnored(cwd, ["AGENTS.md"]), []);
+});
+
+test("an unreadable grounding file exits with a one-line error, not a stack trace", async (t) => {
+  const { cwd, stderr } = await groundingProject(t);
+  // A directory where CLAUDE.md should be makes the read fail with EISDIR.
+  await mkdir(path.join(cwd, "CLAUDE.md"));
+  t.mock.method(process, "exit", (code?: number): never => {
+    throw new ExitError(code);
+  });
+
+  await assert.rejects(
+    runInit({ prefix: "myapp-", offline: true, yes: true, ...NO_EDITORS }),
+    (err: ExitError) => err.code === 1,
+  );
+  assert.match(stderr(), /Cannot read CLAUDE\.md: EISDIR/u);
 });

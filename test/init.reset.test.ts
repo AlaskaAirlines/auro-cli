@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { type TestContext, test } from "node:test";
 import { CONFIG_FILENAME, CONFIG_VERSION } from "../src/init/config.ts";
@@ -15,14 +23,33 @@ import {
   unmergeTsconfigInclude,
   unmergeVsCodeSettings,
 } from "../src/init/editors/settings.ts";
+import { planAgentsMd, planClaudeMd } from "../src/init/groundingMerge.ts";
 import {
   AGENTS_FILENAME,
+  AURO_SECTION_START,
   CLAUDE_FILENAME,
   CLAUDE_MD,
   GROUNDING_HEADER,
+  GROUNDING_MARKER,
 } from "../src/init/layout.ts";
 import { applyReset, planReset } from "../src/init/reset.ts";
 import { tempCwd } from "./support.ts";
+
+/** What `auro init` writes to a grounding file that holds `existing` (or is absent). */
+function initOutput(filename: string, existing: string | null): string {
+  const decision =
+    filename === CLAUDE_FILENAME
+      ? planClaudeMd(existing)
+      : planAgentsMd(existing, `${GROUNDING_HEADER}\nbody\n`);
+  assert.ok(decision.contents !== undefined, `${filename} gets written`);
+  return decision.contents;
+}
+
+/** An `AGENTS.md` as a release before the section format wrote it. */
+const LEGACY_AGENTS_MD = `# Auro Design System — AI Assistant Grounding\n\n<!-- ${GROUNDING_MARKER}. Do not edit by hand. -->\n\nbody\n`;
+
+const TEAM_AGENTS_MD = "# Our own agents guide\n\nRun the tests.\n";
+const TEAM_CLAUDE_MD = "# Team rules\r\n\r\nUse pnpm.  \r\n";
 
 /** Write `contents` to `<cwd>/<rel>`, creating parent dirs as needed. */
 function seed(cwd: string, rel: string, contents: string): void {
@@ -58,8 +85,8 @@ function validConfig(): string {
  * config, all four editor artifacts, and both configs merged with the Auro entry.
  */
 function seedFullInit(cwd: string): void {
-  seed(cwd, AGENTS_FILENAME, `${GROUNDING_HEADER}\nbody\n`);
-  seed(cwd, CLAUDE_FILENAME, CLAUDE_MD);
+  seed(cwd, AGENTS_FILENAME, initOutput(AGENTS_FILENAME, null));
+  seed(cwd, CLAUDE_FILENAME, initOutput(CLAUDE_FILENAME, null));
   seed(cwd, CONFIG_FILENAME, validConfig());
   seed(cwd, HTML_CUSTOM_DATA_PATH, "{}");
   seed(cwd, CSS_SNIPPETS_PATH, "{}");
@@ -158,29 +185,151 @@ test("unmergeTsconfigInclude is a no-op when the entry is absent", () => {
 // planReset — signature guards
 // ---------------------------------------------------------------------------
 
-test("planReset lists a generated AGENTS.md for removal", async (t: TestContext) => {
+test("planReset removes grounding files that hold only the Auro section", async (t: TestContext) => {
   const cwd = await tempCwd(t);
-  seed(cwd, AGENTS_FILENAME, `${GROUNDING_HEADER}\nbody\n`);
+  seed(cwd, AGENTS_FILENAME, initOutput(AGENTS_FILENAME, null));
+  seed(cwd, CLAUDE_FILENAME, initOutput(CLAUDE_FILENAME, null));
   const plan = planReset(cwd);
   assert.ok(plan.filesToRemove.includes(AGENTS_FILENAME));
+  assert.ok(plan.filesToRemove.includes(CLAUDE_FILENAME));
   assert.equal(plan.filesToSkip.length, 0);
 });
 
-test("planReset skips an AGENTS.md that is missing the marker", async (t: TestContext) => {
+test("planReset removes an AGENTS.md and bare CLAUDE.md from a release before the section format", async (t: TestContext) => {
   const cwd = await tempCwd(t);
-  seed(cwd, AGENTS_FILENAME, "# My own notes\n");
+  seed(cwd, AGENTS_FILENAME, LEGACY_AGENTS_MD);
+  seed(cwd, CLAUDE_FILENAME, CLAUDE_MD);
   const plan = planReset(cwd);
-  assert.ok(!plan.filesToRemove.includes(AGENTS_FILENAME));
-  assert.ok(plan.filesToSkip.some((f) => f.path === AGENTS_FILENAME));
+  assert.ok(plan.filesToRemove.includes(AGENTS_FILENAME));
+  assert.ok(plan.filesToRemove.includes(CLAUDE_FILENAME));
 });
 
-test("planReset skips a CLAUDE.md with extra user content", async (t: TestContext) => {
+test("planReset leaves team files with no Auro section alone, without a note", async (t: TestContext) => {
   const cwd = await tempCwd(t);
-  seed(cwd, CLAUDE_FILENAME, `${CLAUDE_MD}\n# extra project rules\n`);
+  seed(cwd, AGENTS_FILENAME, TEAM_AGENTS_MD);
+  seed(cwd, CLAUDE_FILENAME, TEAM_CLAUDE_MD);
   const plan = planReset(cwd);
-  assert.ok(!plan.filesToRemove.includes(CLAUDE_FILENAME));
-  assert.ok(plan.filesToSkip.some((f) => f.path === CLAUDE_FILENAME));
+  assert.equal(plan.filesToRemove.length, 0);
+  assert.equal(plan.unmerges.length, 0);
+  assert.equal(plan.filesToSkip.length, 0);
 });
+
+test("reset takes the Auro section back out of team files, byte for byte", async (t: TestContext) => {
+  const cwd = await tempCwd(t);
+  seed(cwd, AGENTS_FILENAME, initOutput(AGENTS_FILENAME, TEAM_AGENTS_MD));
+  seed(cwd, CLAUDE_FILENAME, initOutput(CLAUDE_FILENAME, TEAM_CLAUDE_MD));
+  const plan = planReset(cwd);
+  assert.equal(plan.filesToRemove.length, 0);
+
+  const report = applyReset(cwd, plan);
+
+  assert.deepEqual(report.unmerged.sort(), [AGENTS_FILENAME, CLAUDE_FILENAME]);
+  assert.equal(read(cwd, AGENTS_FILENAME), TEAM_AGENTS_MD);
+  assert.equal(read(cwd, CLAUDE_FILENAME), TEAM_CLAUDE_MD);
+});
+
+test("reset keeps a team's own @AGENTS.md-only CLAUDE.md when their AGENTS.md stays", async (t: TestContext) => {
+  const cwd = await tempCwd(t);
+  seed(cwd, AGENTS_FILENAME, initOutput(AGENTS_FILENAME, TEAM_AGENTS_MD));
+  seed(cwd, CLAUDE_FILENAME, CLAUDE_MD);
+
+  applyReset(cwd, planReset(cwd));
+
+  // Before, reset deleted it: it matched the old generated CLAUDE.md exactly.
+  assert.equal(read(cwd, CLAUDE_FILENAME), CLAUDE_MD);
+  assert.equal(read(cwd, AGENTS_FILENAME), TEAM_AGENTS_MD);
+});
+
+test("planReset leaves a file with broken section markers alone and says why", async (t: TestContext) => {
+  const cwd = await tempCwd(t);
+  seed(
+    cwd,
+    AGENTS_FILENAME,
+    `${TEAM_AGENTS_MD}${AURO_SECTION_START}\nno end\n`,
+  );
+  const plan = planReset(cwd);
+  assert.equal(plan.filesToRemove.length, 0);
+  assert.equal(plan.unmerges.length, 0);
+  const skip = plan.filesToSkip.find((f) => f.path === AGENTS_FILENAME);
+  assert.match(skip?.reason ?? "", /section markers are incomplete/u);
+});
+
+/**
+ * Link `<cwd>/<from>` to `<cwd>/<to>` as a relative symlink or a hard link.
+ * Skips the test where the OS refuses (Windows symlinks without the privilege).
+ */
+function link(
+  t: TestContext,
+  cwd: string,
+  from: string,
+  to: string,
+  kind: "symlink" | "hard",
+): boolean {
+  try {
+    if (kind === "symlink") {
+      symlinkSync(to, path.join(cwd, from));
+    } else {
+      linkSync(path.join(cwd, to), path.join(cwd, from));
+    }
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EPERM") {
+      t.skip("this OS needs extra privileges to create links");
+      return false;
+    }
+    throw error;
+  }
+}
+
+// One file under two names: reset it once, and remove both names only when
+// nothing but Auro's content was in it.
+for (const [label, from, to, kind] of [
+  ["CLAUDE.md symlinked to", CLAUDE_FILENAME, AGENTS_FILENAME, "symlink"],
+  ["AGENTS.md symlinked to", AGENTS_FILENAME, CLAUDE_FILENAME, "symlink"],
+  ["AGENTS.md hard-linked to", AGENTS_FILENAME, CLAUDE_FILENAME, "hard"],
+] as const) {
+  test(`reset removes both names when ${label} the other and only Auro's section is in it`, async (t: TestContext) => {
+    const cwd = await tempCwd(t);
+    seed(cwd, to, initOutput(AGENTS_FILENAME, null));
+    if (!link(t, cwd, from, to, kind)) {
+      return;
+    }
+    const plan = planReset(cwd);
+    assert.ok(plan.filesToRemove.includes(AGENTS_FILENAME));
+    assert.ok(plan.filesToRemove.includes(CLAUDE_FILENAME));
+
+    applyReset(cwd, plan);
+
+    assert.throws(() => lstatSync(path.join(cwd, AGENTS_FILENAME)));
+    assert.throws(() => lstatSync(path.join(cwd, CLAUDE_FILENAME)));
+    // A second reset has nothing left to do.
+    const again = planReset(cwd);
+    assert.equal(again.filesToRemove.length, 0);
+    assert.equal(again.filesToSkip.length, 0);
+  });
+
+  test(`reset takes the section out once when ${label} the other and the team's content is in it`, async (t: TestContext) => {
+    const cwd = await tempCwd(t);
+    seed(cwd, to, initOutput(AGENTS_FILENAME, TEAM_AGENTS_MD));
+    if (!link(t, cwd, from, to, kind)) {
+      return;
+    }
+    const plan = planReset(cwd);
+    assert.equal(plan.filesToRemove.length, 0);
+    assert.deepEqual(
+      plan.unmerges.map((u) => u.path),
+      [AGENTS_FILENAME],
+    );
+
+    applyReset(cwd, plan);
+
+    assert.equal(read(cwd, AGENTS_FILENAME), TEAM_AGENTS_MD);
+    assert.equal(read(cwd, CLAUDE_FILENAME), TEAM_AGENTS_MD);
+    if (kind === "symlink") {
+      assert.ok(lstatSync(path.join(cwd, from)).isSymbolicLink());
+    }
+  });
+}
 
 test("planReset removes a valid config but skips a malformed one", async (t: TestContext) => {
   const validCwd = await tempCwd(t);
