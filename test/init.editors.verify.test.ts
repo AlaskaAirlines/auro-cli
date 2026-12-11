@@ -174,3 +174,99 @@ test("a disabled target with nothing on disk is not an inconsistency", async (t:
   });
   assert.deepEqual(verdict.inconsistencies, []);
 });
+
+// A Vite react-ts/svelte-ts root that only references other configs.
+const VITE_ROOT = `${JSON.stringify(
+  {
+    files: [],
+    references: [
+      { path: "./tsconfig.app.json" },
+      { path: "./tsconfig.node.json" },
+    ],
+  },
+  null,
+  2,
+)}\n`;
+
+test("svelte target: a Vite split config is wired when tsconfig.app.json includes the entry", async (t: TestContext) => {
+  const cwd = await tempCwd(t);
+  seed(cwd, SVELTE_TYPES_PATH, "export {};");
+  seed(cwd, "tsconfig.json", VITE_ROOT);
+  seed(
+    cwd,
+    "tsconfig.app.json",
+    JSON.stringify({ include: ["src/**/*.svelte", TSCONFIG_INCLUDE_ENTRY] }),
+  );
+  seed(
+    cwd,
+    "tsconfig.node.json",
+    JSON.stringify({ include: ["vite.config.ts"] }),
+  );
+
+  const verdict = verifyEditorWiring(cwd, { ...OFF, svelte: true });
+  assert.deepEqual(verdict.inconsistencies, []);
+});
+
+test("svelte target: an entry on the Vite root alone is not wired (it never reaches the app)", async (t: TestContext) => {
+  const cwd = await tempCwd(t);
+  seed(cwd, SVELTE_TYPES_PATH, "export {};");
+  seed(
+    cwd,
+    "tsconfig.json",
+    JSON.stringify({
+      ...JSON.parse(VITE_ROOT),
+      include: [TSCONFIG_INCLUDE_ENTRY],
+    }),
+  );
+  seed(cwd, "tsconfig.app.json", JSON.stringify({ include: ["src"] }));
+  seed(
+    cwd,
+    "tsconfig.node.json",
+    JSON.stringify({ include: ["vite.config.ts"] }),
+  );
+
+  const verdict = verifyEditorWiring(cwd, { ...OFF, svelte: true });
+  assert.equal(verdict.inconsistencies.length, 1);
+  assert.match(verdict.inconsistencies[0], /tsconfig\.app\.json/);
+});
+
+test("svelte target: a split config with no single app config is an inconsistency", async (t: TestContext) => {
+  const cwd = await tempCwd(t);
+  seed(cwd, SVELTE_TYPES_PATH, "export {};");
+  seed(cwd, "tsconfig.json", VITE_ROOT);
+  seed(cwd, "tsconfig.app.json", JSON.stringify({ include: ["app"] }));
+  seed(
+    cwd,
+    "tsconfig.node.json",
+    JSON.stringify({ include: ["vite.config.ts"] }),
+  );
+
+  const verdict = verifyEditorWiring(cwd, { ...OFF, svelte: true });
+  assert.equal(verdict.inconsistencies.length, 1);
+  assert.match(verdict.inconsistencies[0], /only references other configs/);
+});
+
+test("svelte target: a split config with no single app config is wired once a referenced config lists the entry by hand", async (t: TestContext) => {
+  const cwd = await tempCwd(t);
+  seed(cwd, SVELTE_TYPES_PATH, "export {};");
+  seed(
+    cwd,
+    "tsconfig.json",
+    JSON.stringify({
+      files: [],
+      references: [
+        { path: "./tsconfig.app.json" },
+        { path: "./tsconfig.test.json" },
+      ],
+    }),
+  );
+  seed(
+    cwd,
+    "tsconfig.app.json",
+    JSON.stringify({ include: ["src", TSCONFIG_INCLUDE_ENTRY] }),
+  );
+  seed(cwd, "tsconfig.test.json", JSON.stringify({ include: ["src"] }));
+
+  const verdict = verifyEditorWiring(cwd, { ...OFF, svelte: true });
+  assert.deepEqual(verdict.inconsistencies, []);
+});

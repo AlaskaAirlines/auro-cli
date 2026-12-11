@@ -4,6 +4,8 @@ docTemplates/
 .cache/
 .eslintcache
 dist/
+# Vendored real-package fixtures ship their published dist/ type declarations.
+!test/fixtures/packages/**/dist/
 .gitter-temp/
 .idea/
 .vscode/

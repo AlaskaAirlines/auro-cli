@@ -534,3 +534,147 @@ test("a documented reflected attribute is not flagged as a private-reflection le
     "a documented reflection is deliberately public and must not be flagged",
   );
 });
+
+/** Run the rules over one element with the given tag and declaration extras. */
+function findingsForTag(
+  tag: string,
+  extra: Record<string, unknown>,
+): CemFinding[] {
+  return runContractRules(elementManifest(tag, extra) as Manifest);
+}
+
+test("a form element auro-form collects from warns when it declares no `name` (form-field-name)", () => {
+  const findings = findingsForTag("auro-datepicker", {
+    attributes: [
+      { name: "value", description: "The date.", type: { text: "string" } },
+    ],
+  });
+  const finding = findings.find((f) => f.rule === "form-field-name");
+  assert.ok(finding, "expected a form-field-name finding");
+  assert.equal(finding.severity, "warn");
+  assert.equal(finding.element, "auro-datepicker");
+  assert.equal(finding.path, "attributes");
+  assert.match(finding.message, /<auro-datepicker name="…">/u);
+});
+
+test("every element in auro-form's collected list is checked for `name`", () => {
+  for (const tag of [
+    "auro-input",
+    "auro-select",
+    "auro-datepicker",
+    "auro-combobox",
+    "auro-checkbox-group",
+    "auro-radio-group",
+    "auro-counter-group",
+  ]) {
+    assert.ok(
+      findingsForTag(tag, {}).some((f) => f.rule === "form-field-name"),
+      tag,
+    );
+  }
+});
+
+test("a form element with a `name` attribute is not flagged", () => {
+  const findings = findingsForTag("auro-input", {
+    attributes: [
+      {
+        name: "name",
+        description: "The field name.",
+        type: { text: "string" },
+      },
+    ],
+  });
+  assert.ok(!findings.some((f) => f.rule === "form-field-name"));
+});
+
+test("a `name` member with no attribute still warns: auro-form reads the attribute", () => {
+  const findings = findingsForTag("auro-combobox", {
+    members: [{ kind: "field", name: "name", type: { text: "string" } }],
+  });
+  assert.ok(findings.some((f) => f.rule === "form-field-name"));
+});
+
+test("elements auro-form doesn't collect from are not checked for `name`", () => {
+  // auro-checkbox and auro-counter are collected through their groups.
+  for (const tag of [
+    "auro-button",
+    "auro-checkbox",
+    "auro-counter",
+    "auro-form",
+  ]) {
+    assert.ok(
+      !findingsForTag(tag, {}).some((f) => f.rule === "form-field-name"),
+      tag,
+    );
+  }
+});
+
+/** The `event-detail-untyped` findings for one element with these events. */
+function untypedDetails(events: unknown[]): CemFinding[] {
+  return findingsForDecl({ events }).filter(
+    (f) => f.rule === "event-detail-untyped",
+  );
+}
+
+test("a custom event typed as a bare `CustomEvent` warns (event-detail-untyped)", () => {
+  const [finding, ...rest] = untypedDetails([
+    {
+      name: "submit",
+      description: "Fired on submit.",
+      type: { text: "CustomEvent" },
+    },
+  ]);
+  assert.ok(finding, "expected an event-detail-untyped finding");
+  assert.equal(rest.length, 0);
+  assert.equal(finding.severity, "warn");
+  assert.equal(finding.path, "events[0].type.text");
+  assert.match(finding.message, /bare `CustomEvent`/u);
+  assert.match(finding.message, /CustomEvent<\{ value: string \}>\} submit/u);
+});
+
+test("a custom event with no type warns at its `type` path", () => {
+  const [finding] = untypedDetails([
+    {
+      name: "auroFormElement-validated",
+      description: "Fired after validation.",
+    },
+  ]);
+  assert.ok(finding, "expected an event-detail-untyped finding");
+  assert.equal(finding.path, "events[0].type");
+  assert.match(finding.message, /has no type/u);
+});
+
+test("an empty type.text counts as no type", () => {
+  assert.equal(
+    untypedDetails([{ name: "auroMenu-change", type: { text: "  " } }]).length,
+    1,
+  );
+});
+
+test("events that carry a detail type, or no detail, are not flagged", () => {
+  assert.deepEqual(
+    untypedDetails([
+      {
+        name: "auroMenu-change",
+        type: { text: "CustomEvent<{ value: string }>" },
+      },
+      { name: "toggled", type: { text: "CustomEvent<boolean>" } },
+      // A plain Event has no detail.
+      { name: "auroInput-ready", type: { text: "Event" } },
+      { name: "focusSelected", type: { text: "FocusEvent" } },
+      // An untyped event with a native name is the native event.
+      { name: "input" },
+      { name: "change" },
+      { name: "toggle" },
+    ]),
+    [],
+  );
+});
+
+test("a native event name typed as a bare `CustomEvent` still warns", () => {
+  // The author declared it custom, so it should declare the detail too.
+  assert.equal(
+    untypedDetails([{ name: "input", type: { text: "CustomEvent" } }]).length,
+    1,
+  );
+});

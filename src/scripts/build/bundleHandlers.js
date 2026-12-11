@@ -57,7 +57,9 @@ async function runBuildStep(taskName, taskFn, successMsg, failMsg) {
  * Writes the package's `.d.ts` files to `dist/` from the Custom Elements
  * Manifest. Call it after the docs step, which generates the manifest. Warns
  * about any manifest type written as `any`, member left out, or framework
- * types left out, to make the declarations type-check.
+ * types left out, to make the declarations type-check, and when the root
+ * entry's types don't point at `dist/registered.d.ts`, so `./class` still
+ * declares the default tags.
  *
  * With `skipDocs` it skips the step, because the manifest on disk may be stale
  * or missing.
@@ -86,7 +88,13 @@ export async function buildTypeDefinitions(
     return;
   }
 
-  const { anyTypes, droppedMembers, frameworkTypesError } = await runBuildStep(
+  const {
+    files,
+    anyTypes,
+    droppedMembers,
+    frameworkTypesError,
+    tagsOnRegisteredEntry,
+  } = await runBuildStep(
     "Creating type definitions...",
     async () => {
       const result = emit();
@@ -118,6 +126,17 @@ export async function buildTypeDefinitions(
   if (frameworkTypesError) {
     console.warn(
       `The JSX, Solid, and Svelte element types don't type-check, so they're left out:\n${frameworkTypesError}`,
+    );
+  }
+  if (
+    !tagsOnRegisteredEntry &&
+    files.some((file) => file.endsWith("custom-element-jsx.d.ts"))
+  ) {
+    console.warn(
+      [
+        "The default tags are declared in dist/index.d.ts, so apps that import ./class and register their own tag names still get them.",
+        'To declare them only for the entry that registers them, set "types" in package.json, and the "types" condition of exports["."], to "./dist/registered.d.ts".',
+      ].join("\n"),
     );
   }
 }

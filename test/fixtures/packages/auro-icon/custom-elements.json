@@ -1,0 +1,940 @@
+{
+  "schemaVersion": "1.0.0",
+  "readme": "",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "src/auro-alaska.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "description": "Shows the Alaska Airlines logo, with or without the official tagline.\n\n**Key capabilities**\n- **Fills its container**: The logo always stretches to the width of its container, and\n  the element picks the artwork that best suits that width when it first renders.\n- **Official tagline**: `official` switches to the logo with the tagline.\n- **Light and dark backgrounds**: `appearance=\"inverse\"` shows the logo in white for dark\n  backgrounds.\n\n**Example**\n```html\n<auro-alaska></auro-alaska>\n```",
+          "name": "AuroAlaska",
+          "cssProperties": [
+            {
+              "type": {
+                "text": "Color"
+              },
+              "description": "Color of the logo.",
+              "name": "--ds-auro-alaska-color"
+            }
+          ],
+          "slots": [
+            {
+              "description": "Extra text read by screen readers along with the logo's built-in name, which already reads \"Alaska Airlines Logo image for Alaska Airlines\". Leave it empty unless the logo needs more context. It stays off screen.",
+              "name": "",
+              "category": "a11y"
+            }
+          ],
+          "members": [
+            {
+              "kind": "method",
+              "name": "_initializeDefaults",
+              "description": "Sets the element's default values.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              },
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            },
+            {
+              "kind": "field",
+              "name": "alaska",
+              "privacy": "private",
+              "type": {
+                "text": "boolean"
+              },
+              "attribute": "alaska",
+              "reflects": true
+            },
+            {
+              "kind": "method",
+              "name": "alaskaLogoDef",
+              "parameters": [
+                {
+                  "name": "iconWidth",
+                  "description": "The width of the logo's wrapper element, in pixels.",
+                  "type": {
+                    "text": "number"
+                  }
+                }
+              ],
+              "description": "Picks the logo artwork that best fits the given width.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              }
+            },
+            {
+              "kind": "method",
+              "name": "alaskaOfficialDef",
+              "parameters": [
+                {
+                  "name": "iconWidth",
+                  "description": "The width of the logo's wrapper element, in pixels.",
+                  "type": {
+                    "text": "number"
+                  }
+                }
+              ],
+              "description": "Picks the official tagline artwork that best fits the given width.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              }
+            },
+            {
+              "kind": "field",
+              "name": "appearance",
+              "privacy": "public",
+              "type": {
+                "text": "\"default\" | \"inverse\""
+              },
+              "description": "Sets the component's colors for the background it sits on. Use `inverse` on dark backgrounds and `default` on light ones.",
+              "default": "\"default\"",
+              "attribute": "appearance",
+              "reflects": true,
+              "category": "ui",
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            },
+            {
+              "kind": "method",
+              "name": "fetchIcon",
+              "parameters": [
+                {
+                  "name": "category",
+                  "description": "The icon's category, such as `interface`.",
+                  "type": {
+                    "text": "string"
+                  }
+                },
+                {
+                  "name": "name",
+                  "description": "The icon's file name, without the extension.",
+                  "type": {
+                    "text": "string"
+                  }
+                }
+              ],
+              "description": "Fetches the requested icon's SVG from the npm CDN.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "Promise<SVGElement|null>"
+                }
+              },
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            },
+            {
+              "kind": "method",
+              "name": "loadIcon",
+              "description": "Loads the icon set by `category` and `name`, or a fallback icon if it isn't found. It keeps only the latest call's result, so a slow earlier request can't replace a newer icon.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "Promise<void>"
+                }
+              },
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            },
+            {
+              "kind": "field",
+              "name": "official",
+              "privacy": "public",
+              "type": {
+                "text": "boolean"
+              },
+              "description": "Shows the Alaska Airlines logo with the official tagline.",
+              "attribute": "official",
+              "reflects": true,
+              "category": "ui"
+            },
+            {
+              "kind": "method",
+              "name": "pickArtwork",
+              "description": "Picks the logo or tagline artwork that best fits the logo's current width.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              }
+            },
+            {
+              "kind": "method",
+              "name": "prepareSvg",
+              "parameters": [
+                {
+                  "name": "svg",
+                  "description": "The icon's `<svg>` element, as loaded.",
+                  "type": {
+                    "text": "SVGElement"
+                  }
+                }
+              ],
+              "description": "Returns the SVG to show for a loaded icon. Subclasses override it to adjust the icon's accessibility markup.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "SVGElement"
+                }
+              },
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            },
+            {
+              "kind": "method",
+              "name": "register",
+              "static": true,
+              "parameters": [
+                {
+                  "name": "name",
+                  "default": "\"auro-alaska\"",
+                  "description": "The tag name to register the element under.",
+                  "optional": true,
+                  "type": {
+                    "text": "string"
+                  }
+                }
+              ],
+              "description": "Registers the element with the browser under a tag name. Use a custom name to run this version alongside another version of `auro-alaska` on the same page."
+            },
+            {
+              "kind": "field",
+              "name": "svg",
+              "privacy": "private",
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            },
+            {
+              "kind": "field",
+              "name": "onDark",
+              "privacy": "public",
+              "type": {
+                "text": "boolean"
+              },
+              "description": "Deprecated: Use `appearance=\"inverse\"` instead.\nSwitches the component's default colors to versions designed for dark backgrounds.",
+              "deprecated": "Use `appearance=\"inverse\"` instead.",
+              "attribute": "ondark",
+              "reflects": true,
+              "category": "ui",
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            }
+          ],
+          "attributes": [
+            {
+              "name": "appearance",
+              "type": {
+                "text": "\"default\" | \"inverse\""
+              },
+              "description": "Sets the component's colors for the background it sits on. Use `inverse` on dark backgrounds and `default` on light ones.",
+              "default": "\"default\"",
+              "fieldName": "appearance",
+              "category": "ui",
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            },
+            {
+              "name": "official",
+              "type": {
+                "text": "boolean"
+              },
+              "description": "Shows the Alaska Airlines logo with the official tagline.",
+              "fieldName": "official",
+              "category": "ui"
+            },
+            {
+              "name": "ondark",
+              "type": {
+                "text": "boolean"
+              },
+              "description": "Deprecated: Use `appearance=\"inverse\"` instead.\nSwitches the component's default colors to versions designed for dark backgrounds.",
+              "deprecated": "Use `appearance=\"inverse\"` instead.",
+              "fieldName": "onDark",
+              "category": "ui",
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            }
+          ],
+          "superclass": {
+            "name": "BaseIcon",
+            "module": "/src/baseIcon.js"
+          },
+          "tagName": "auro-alaska",
+          "customElement": true,
+          "summary": "Alaska Airlines logo that fills its container, with an optional official tagline."
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "AuroAlaska",
+          "declaration": {
+            "name": "AuroAlaska",
+            "module": "src/auro-alaska.js"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/auro-icon.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "description": "Shows an icon from the Auro icon library, or a custom SVG, sized and colored to match\nAuro interfaces.\n\n**Key capabilities**\n- **Library icons**: Set `category` and `name` to load any icon from the Auro icon\n  library.\n- **Custom SVGs**: Set `customSvg` and put your own `<svg>` in the `svg` slot.\n- **Color**: `variant` colors the icon by meaning, such as `statusError` or `fareFirst`,\n  and `customColor` makes it inherit the surrounding text color.\n- **Light and dark backgrounds**: `appearance=\"inverse\"` switches the default, `disabled`,\n  `muted`, and `statusError` colors to versions designed for dark backgrounds.\n- **Labels**: Text in the default slot describes the icon to screen readers, and `label`\n  also shows it next to the icon.\n\n**Example**\n```html\n<auro-icon category=\"interface\" name=\"pin-trip-filled\">Your trip starts here</auro-icon>\n```",
+          "name": "AuroIcon",
+          "cssProperties": [
+            {
+              "type": {
+                "text": "Color"
+              },
+              "description": "Color of the icon. Ignored when `customColor` is set.",
+              "name": "--ds-auro-icon-color",
+              "relevantWhen": "!customColor"
+            },
+            {
+              "type": {
+                "text": "Length"
+              },
+              "description": "Width and height of the icon.",
+              "name": "--ds-auro-icon-size"
+            }
+          ],
+          "cssParts": [
+            {
+              "description": "The `<div>` wrapping the default slot's text, visually hidden unless `label` is set.",
+              "name": "label"
+            },
+            {
+              "description": "The `<span>` wrapping the icon's SVG. Library icons also set this part on their `<svg>`, so `::part(svg)` styles both; a custom SVG in the `svg` slot doesn't get it.",
+              "name": "svg"
+            }
+          ],
+          "slots": [
+            {
+              "description": "Text that describes the icon to screen readers, such as \"Your trip starts here\". Leave it empty for decorative icons, which screen readers skip. Setting `label` also shows it on screen.",
+              "name": "",
+              "category": "a11y"
+            },
+            {
+              "description": "The custom `<svg>` to show in place of a library icon. Give it a `viewBox` and no `width` or `height`, so `--ds-auro-icon-size` sizes it like a library icon.",
+              "name": "svg",
+              "requiredWhen": "customSvg",
+              "category": "ui"
+            }
+          ],
+          "members": [
+            {
+              "kind": "method",
+              "name": "_initializeDefaults",
+              "description": "Sets the element's default values.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              },
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            },
+            {
+              "kind": "field",
+              "name": "appearance",
+              "privacy": "public",
+              "type": {
+                "text": "\"default\" | \"inverse\""
+              },
+              "description": "Sets the component's colors for the background it sits on. Use `inverse` on dark backgrounds and `default` on light ones.",
+              "default": "\"default\"",
+              "attribute": "appearance",
+              "reflects": true,
+              "category": "ui",
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            },
+            {
+              "kind": "field",
+              "name": "ariaHidden",
+              "privacy": "public",
+              "type": {
+                "text": "\"true\" | \"false\""
+              },
+              "description": "Sets whether screen readers skip the icon's graphic. When unset or `true`, they skip it, so describe meaningful icons in the default slot; use `false` to have them announce the icon's built-in description, if it has one. This is the `ariahidden` attribute, not the native `aria-hidden`, and a boolean value reads back as a string after the next update.",
+              "attribute": "ariahidden",
+              "reflects": true,
+              "category": "a11y"
+            },
+            {
+              "kind": "field",
+              "name": "category",
+              "privacy": "public",
+              "type": {
+                "text": "string"
+              },
+              "description": "Sets the icon's category in the Auro icon library, such as `interface` or `in-flight`. Applies only when `customSvg` isn't set, and needs `name` too; see https://auro.alaskaair.com/icons/ways-to-use.",
+              "attribute": "category",
+              "reflects": true,
+              "relevantWhen": "!customSvg",
+              "category": "ui"
+            },
+            {
+              "kind": "field",
+              "name": "customColor",
+              "privacy": "public",
+              "type": {
+                "text": "boolean"
+              },
+              "description": "Makes the icon inherit the color of the surrounding text, in place of the `variant` color or `--ds-auro-icon-color`.",
+              "attribute": "customcolor",
+              "reflects": true,
+              "category": "ui"
+            },
+            {
+              "kind": "field",
+              "name": "customSvg",
+              "privacy": "public",
+              "type": {
+                "text": "boolean"
+              },
+              "description": "Shows the `<svg>` in the `svg` slot instead of loading an icon from the library. The icon then ignores `category` and `name`.",
+              "attribute": "customsvg",
+              "category": "behavior"
+            },
+            {
+              "kind": "method",
+              "name": "exposeCssParts",
+              "description": "Forwards the `svg` part as `iconSvg`, so when the icon sits inside another component's shadow DOM, that component's users can style it with `<component>::part(iconSvg)`.\nNothing in this component calls it.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              }
+            },
+            {
+              "kind": "method",
+              "name": "fetchIcon",
+              "parameters": [
+                {
+                  "name": "category",
+                  "description": "The icon's category, such as `interface`.",
+                  "type": {
+                    "text": "string"
+                  }
+                },
+                {
+                  "name": "name",
+                  "description": "The icon's file name, without the extension.",
+                  "type": {
+                    "text": "string"
+                  }
+                }
+              ],
+              "description": "Fetches the requested icon's SVG from the npm CDN.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "Promise<SVGElement|null>"
+                }
+              },
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            },
+            {
+              "kind": "field",
+              "name": "label",
+              "privacy": "public",
+              "type": {
+                "text": "boolean"
+              },
+              "description": "Shows the default slot's text next to the icon. Without it, the text stays off screen, and only screen readers read it.",
+              "attribute": "label",
+              "reflects": true,
+              "category": "ui"
+            },
+            {
+              "kind": "method",
+              "name": "loadIcon",
+              "description": "Loads the icon set by `category` and `name`, or a fallback icon if it isn't found. It keeps only the latest call's result, so a slow earlier request can't replace a newer icon.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "Promise<void>"
+                }
+              },
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            },
+            {
+              "kind": "field",
+              "name": "name",
+              "privacy": "public",
+              "type": {
+                "text": "string"
+              },
+              "description": "Sets which icon to show, by its file name in the Auro icon library without the extension, such as `pin-trip-filled`. Applies only when `customSvg` isn't set, and needs `category` too; find available names in the icon list at https://auro.alaskaair.com/icons. If the icon isn't found, `auro-icon` shows an error icon instead, or the default tail logo for names that start with `tail-`.",
+              "attribute": "name",
+              "reflects": true,
+              "relevantWhen": "!customSvg",
+              "category": "ui"
+            },
+            {
+              "kind": "method",
+              "name": "prepareSvg",
+              "parameters": [
+                {
+                  "name": "svg",
+                  "description": "The icon's `<svg>` element, as loaded.",
+                  "type": {
+                    "text": "SVGElement"
+                  }
+                }
+              ],
+              "description": "Returns the SVG to show, adjusted for `ariahidden`. Most library icons carry a built-in description that screen readers announce when `ariahidden` is `false`. When `ariahidden` has any other value, screen readers skip the graphic, so the shown copy drops the description and its `aria-labelledby` reference. The loaded SVG keeps both, so they come back if `ariahidden` changes to `false`.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "SVGElement"
+                }
+              },
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            },
+            {
+              "kind": "method",
+              "name": "register",
+              "static": true,
+              "parameters": [
+                {
+                  "name": "name",
+                  "default": "\"auro-icon\"",
+                  "description": "The tag name to register the element under.",
+                  "optional": true,
+                  "type": {
+                    "text": "string"
+                  }
+                }
+              ],
+              "description": "Registers the element with the browser under a tag name. Use a custom name to run this version alongside another version of `auro-icon` on the same page."
+            },
+            {
+              "kind": "field",
+              "name": "svg",
+              "privacy": "private",
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            },
+            {
+              "kind": "field",
+              "name": "variant",
+              "privacy": "public",
+              "type": {
+                "text": "\"accent1\" | \"disabled\" | \"muted\" | \"statusDefault\" | \"statusInfo\" | \"statusSuccess\" | \"statusWarning\" | \"statusError\" | \"statusInfoSubtle\" | \"statusSuccessSubtle\" | \"statusWarningSubtle\" | \"statusErrorSubtle\" | \"fareBasicEconomy\" | \"fareBusiness\" | \"fareEconomy\" | \"fareFirst\" | \"farePremiumEconomy\" | \"tierOneWorldEmerald\" | \"tierOneWorldSapphire\" | \"tierOneWorldRuby\""
+              },
+              "description": "Sets the icon's color to match its meaning: an emphasis or state (`accent1`, `disabled`, `muted`), a status (`status*`), a fare class (`fare*`), or a oneworld tier (`tierOneWorld*`). Applies only when `customColor` isn't set. With `appearance=\"inverse\"`, only `disabled`, `muted`, and `statusError` switch to colors designed for dark backgrounds; the other variants keep their standard colors.",
+              "attribute": "variant",
+              "reflects": true,
+              "relevantWhen": "!customColor",
+              "category": "ui"
+            },
+            {
+              "kind": "field",
+              "name": "onDark",
+              "privacy": "public",
+              "type": {
+                "text": "boolean"
+              },
+              "description": "Deprecated: Use `appearance=\"inverse\"` instead.\nSwitches the component's default colors to versions designed for dark backgrounds.",
+              "deprecated": "Use `appearance=\"inverse\"` instead.",
+              "attribute": "ondark",
+              "reflects": true,
+              "category": "ui",
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            }
+          ],
+          "attributes": [
+            {
+              "name": "appearance",
+              "type": {
+                "text": "\"default\" | \"inverse\""
+              },
+              "description": "Sets the component's colors for the background it sits on. Use `inverse` on dark backgrounds and `default` on light ones.",
+              "default": "\"default\"",
+              "fieldName": "appearance",
+              "category": "ui",
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            },
+            {
+              "name": "ariahidden",
+              "type": {
+                "text": "\"true\" | \"false\""
+              },
+              "description": "Sets whether screen readers skip the icon's graphic. When unset or `true`, they skip it, so describe meaningful icons in the default slot; use `false` to have them announce the icon's built-in description, if it has one. This is the `ariahidden` attribute, not the native `aria-hidden`, and a boolean value reads back as a string after the next update.",
+              "fieldName": "ariaHidden",
+              "category": "a11y"
+            },
+            {
+              "name": "category",
+              "type": {
+                "text": "string"
+              },
+              "description": "Sets the icon's category in the Auro icon library, such as `interface` or `in-flight`. Applies only when `customSvg` isn't set, and needs `name` too; see https://auro.alaskaair.com/icons/ways-to-use.",
+              "fieldName": "category",
+              "relevantWhen": "!customSvg",
+              "category": "ui"
+            },
+            {
+              "name": "customcolor",
+              "type": {
+                "text": "boolean"
+              },
+              "description": "Makes the icon inherit the color of the surrounding text, in place of the `variant` color or `--ds-auro-icon-color`.",
+              "fieldName": "customColor",
+              "category": "ui"
+            },
+            {
+              "name": "customsvg",
+              "type": {
+                "text": "boolean"
+              },
+              "description": "Shows the `<svg>` in the `svg` slot instead of loading an icon from the library. The icon then ignores `category` and `name`.",
+              "fieldName": "customSvg",
+              "category": "behavior"
+            },
+            {
+              "name": "label",
+              "type": {
+                "text": "boolean"
+              },
+              "description": "Shows the default slot's text next to the icon. Without it, the text stays off screen, and only screen readers read it.",
+              "fieldName": "label",
+              "category": "ui"
+            },
+            {
+              "name": "name",
+              "type": {
+                "text": "string"
+              },
+              "description": "Sets which icon to show, by its file name in the Auro icon library without the extension, such as `pin-trip-filled`. Applies only when `customSvg` isn't set, and needs `category` too; find available names in the icon list at https://auro.alaskaair.com/icons. If the icon isn't found, `auro-icon` shows an error icon instead, or the default tail logo for names that start with `tail-`.",
+              "fieldName": "name",
+              "relevantWhen": "!customSvg",
+              "category": "ui"
+            },
+            {
+              "name": "variant",
+              "type": {
+                "text": "\"accent1\" | \"disabled\" | \"muted\" | \"statusDefault\" | \"statusInfo\" | \"statusSuccess\" | \"statusWarning\" | \"statusError\" | \"statusInfoSubtle\" | \"statusSuccessSubtle\" | \"statusWarningSubtle\" | \"statusErrorSubtle\" | \"fareBasicEconomy\" | \"fareBusiness\" | \"fareEconomy\" | \"fareFirst\" | \"farePremiumEconomy\" | \"tierOneWorldEmerald\" | \"tierOneWorldSapphire\" | \"tierOneWorldRuby\""
+              },
+              "description": "Sets the icon's color to match its meaning: an emphasis or state (`accent1`, `disabled`, `muted`), a status (`status*`), a fare class (`fare*`), or a oneworld tier (`tierOneWorld*`). Applies only when `customColor` isn't set. With `appearance=\"inverse\"`, only `disabled`, `muted`, and `statusError` switch to colors designed for dark backgrounds; the other variants keep their standard colors.",
+              "fieldName": "variant",
+              "relevantWhen": "!customColor",
+              "category": "ui"
+            },
+            {
+              "name": "ondark",
+              "type": {
+                "text": "boolean"
+              },
+              "description": "Deprecated: Use `appearance=\"inverse\"` instead.\nSwitches the component's default colors to versions designed for dark backgrounds.",
+              "deprecated": "Use `appearance=\"inverse\"` instead.",
+              "fieldName": "onDark",
+              "category": "ui",
+              "inheritedFrom": {
+                "name": "BaseIcon",
+                "module": "src/baseIcon.js"
+              }
+            }
+          ],
+          "superclass": {
+            "name": "BaseIcon",
+            "module": "/src/baseIcon.js"
+          },
+          "tagName": "auro-icon",
+          "customElement": true,
+          "summary": "Icon from the Auro icon library or a custom SVG, with color variants and an optional label."
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "AuroIcon",
+          "declaration": {
+            "name": "AuroIcon",
+            "module": "src/auro-icon.js"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/baseIcon.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "description": "Shared base class for `auro-icon` and `auro-alaska`. It has no tag name of its own.",
+          "name": "BaseIcon",
+          "members": [
+            {
+              "kind": "method",
+              "name": "_initializeDefaults",
+              "description": "Sets the element's default values.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              }
+            },
+            {
+              "kind": "field",
+              "name": "appearance",
+              "privacy": "public",
+              "type": {
+                "text": "\"default\" | \"inverse\""
+              },
+              "description": "Sets the component's colors for the background it sits on. Use `inverse` on dark backgrounds and `default` on light ones.",
+              "default": "\"default\"",
+              "attribute": "appearance",
+              "reflects": true,
+              "category": "ui"
+            },
+            {
+              "kind": "method",
+              "name": "fetchIcon",
+              "parameters": [
+                {
+                  "name": "category",
+                  "description": "The icon's category, such as `interface`.",
+                  "type": {
+                    "text": "string"
+                  }
+                },
+                {
+                  "name": "name",
+                  "description": "The icon's file name, without the extension.",
+                  "type": {
+                    "text": "string"
+                  }
+                }
+              ],
+              "description": "Fetches the requested icon's SVG from the npm CDN.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "Promise<SVGElement|null>"
+                }
+              }
+            },
+            {
+              "kind": "method",
+              "name": "loadIcon",
+              "description": "Loads the icon set by `category` and `name`, or a fallback icon if it isn't found. It keeps only the latest call's result, so a slow earlier request can't replace a newer icon.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "Promise<void>"
+                }
+              }
+            },
+            {
+              "kind": "method",
+              "name": "prepareSvg",
+              "parameters": [
+                {
+                  "name": "svg",
+                  "description": "The icon's `<svg>` element, as loaded.",
+                  "type": {
+                    "text": "SVGElement"
+                  }
+                }
+              ],
+              "description": "Returns the SVG to show for a loaded icon. Subclasses override it to adjust the icon's accessibility markup.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "SVGElement"
+                }
+              }
+            },
+            {
+              "kind": "field",
+              "name": "svg",
+              "privacy": "private"
+            },
+            {
+              "kind": "field",
+              "name": "onDark",
+              "privacy": "public",
+              "type": {
+                "text": "boolean"
+              },
+              "description": "Deprecated: Use `appearance=\"inverse\"` instead.\nSwitches the component's default colors to versions designed for dark backgrounds.",
+              "deprecated": "Use `appearance=\"inverse\"` instead.",
+              "attribute": "ondark",
+              "reflects": true,
+              "category": "ui"
+            }
+          ],
+          "attributes": [
+            {
+              "name": "appearance",
+              "type": {
+                "text": "\"default\" | \"inverse\""
+              },
+              "description": "Sets the component's colors for the background it sits on. Use `inverse` on dark backgrounds and `default` on light ones.",
+              "default": "\"default\"",
+              "fieldName": "appearance",
+              "category": "ui"
+            },
+            {
+              "name": "ondark",
+              "type": {
+                "text": "boolean"
+              },
+              "description": "Deprecated: Use `appearance=\"inverse\"` instead.\nSwitches the component's default colors to versions designed for dark backgrounds.",
+              "deprecated": "Use `appearance=\"inverse\"` instead.",
+              "fieldName": "onDark",
+              "category": "ui"
+            }
+          ],
+          "superclass": {
+            "name": "AuroElement",
+            "package": "@aurodesignsystem/webcorestylesheets/dist/auroElement/auroElement.mjs"
+          }
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "default",
+          "declaration": {
+            "name": "BaseIcon",
+            "module": "src/baseIcon.js"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/cacheFetch.js",
+      "declarations": [
+        {
+          "kind": "function",
+          "name": "cacheFetch",
+          "parameters": [
+            {
+              "name": "uri",
+              "description": "The URL to fetch.",
+              "type": {
+                "text": "string"
+              }
+            },
+            {
+              "name": "options",
+              "default": "{}",
+              "description": "The options for reading the response. Set `responseParser` to read the body another way; by default, `cacheFetch` reads it as text. Only the first call for a URL uses its `responseParser`, because later calls share that call's result.",
+              "optional": true,
+              "type": {
+                "text": "{ responseParser?: ResponseParser }"
+              }
+            }
+          ],
+          "description": "Fetches a URL and shares the result with every later call for the same URL, so it requests each URL only once.\nResults stay cached until the page reloads, including failed requests.",
+          "return": {
+            "type": {
+              "text": "Promise<*>"
+            }
+          }
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "default",
+          "declaration": {
+            "name": "cacheFetch",
+            "module": "src/cacheFetch.js"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/index.js",
+      "declarations": [],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "AuroAlaska",
+          "declaration": {
+            "name": "AuroAlaska",
+            "module": "src/index.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "AuroIcon",
+          "declaration": {
+            "name": "AuroIcon",
+            "module": "src/index.js"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/registered.js",
+      "declarations": [],
+      "exports": []
+    }
+  ],
+  "package": "@aurodesignsystem/auro-icon@9.2.3"
+}

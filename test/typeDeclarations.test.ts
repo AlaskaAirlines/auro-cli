@@ -14,11 +14,17 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import {
+  buildFrameworkTypes,
+  type CemManifest,
   componentTypePath,
   publishedModules,
   sourceStem,
+  splitTagDeclarations,
 } from "../src/scripts/build/frameworkTypes.ts";
-import { emitTypeDeclarations } from "../src/scripts/build/typeDeclarations.ts";
+import {
+  emitTypeDeclarations,
+  rootEntryTypes,
+} from "../src/scripts/build/typeDeclarations.ts";
 import { tempCwd } from "./support.ts";
 
 const CLI_NODE_MODULES = fileURLToPath(
@@ -166,11 +172,16 @@ async function stageProject(
   {
     dependencies = { lit: "^3.0.0" } as Record<string, string>,
     manifest = thingManifest() as unknown,
+    packageFields = {} as Record<string, unknown>,
   } = {},
 ): Promise<void> {
   await writeFile(
     path.join(cwd, "package.json"),
-    JSON.stringify({ name: "@aurodesignsystem/auro-thing", dependencies }),
+    JSON.stringify({
+      name: "@aurodesignsystem/auro-thing",
+      dependencies,
+      ...packageFields,
+    }),
   );
   await writeFile(
     path.join(cwd, "custom-elements.json"),
@@ -213,7 +224,9 @@ test("index.d.ts re-exports the component class and framework types, with no sel
   const cwd = await tempCwd(t);
   await stageProject(cwd);
 
-  emitTypeDeclarations({ cwd });
+  const result = emitTypeDeclarations({ cwd });
+  // No exports map or types field, so the root entry isn't registered.d.ts.
+  assert.equal(result.tagsOnRegisteredEntry, false);
 
   const index = await readFile(path.join(cwd, "dist/index.d.ts"), "utf-8");
   assert.equal(
@@ -224,6 +237,275 @@ test("index.d.ts re-exports the component class and framework types, with no sel
       'export * from "./custom-element-jsx.js";',
       "",
     ].join("\n"),
+  );
+});
+
+/** The `package.json` fields of a component whose root entry registers the default tag. */
+const REGISTERED_ENTRY = {
+  types: "dist/registered.d.ts",
+  exports: {
+    ".": {
+      types: "./dist/registered.d.ts",
+      default: "./dist/registered.js",
+    },
+    "./class": { types: "./dist/index.d.ts", default: "./dist/index.js" },
+  },
+};
+
+/**
+ * A consumer that imports one entry's declarations and uses the default tag in
+ * the global JSX namespace, which it declares itself so the namespace exists
+ * even when the entry adds nothing to it.
+ */
+function tagConsumer(entry: string): string {
+  return [
+    `import { AuroThing } from "${entry}";`,
+    "declare global {",
+    "  namespace JSX {",
+    "    interface IntrinsicElements {",
+    "      div: {};",
+    "    }",
+    "  }",
+    "}",
+    'export const tag: keyof JSX.IntrinsicElements = "auro-thing";',
+    "export type Thing = AuroThing;",
+    "",
+  ].join("\n");
+}
+
+test("when the root entry's types are registered.d.ts, only that entry declares the default tag", async (t) => {
+  const cwd = await tempCwd(t);
+  await stageProject(cwd, { packageFields: REGISTERED_ENTRY });
+
+  const result = emitTypeDeclarations({ cwd });
+  assert.equal(result.tagsOnRegisteredEntry, true);
+  assert.equal(result.frameworkTypesError, undefined);
+
+  const jsx = await readFile(
+    path.join(cwd, "dist/custom-element-jsx.d.ts"),
+    "utf-8",
+  );
+  assert.doesNotMatch(jsx, /^declare (module|global)\b/m);
+  assert.match(jsx, /export type CustomElements\b/);
+
+  const registered = await readFile(
+    path.join(cwd, "dist/registered.d.ts"),
+    "utf-8",
+  );
+  assert.match(
+    registered,
+    /^import type \{ [^}]*\bCustomElements\b[^}]*\} from "\.\/custom-element-jsx\.js";/,
+  );
+  assert.match(registered, /^export \* from "\.\/index\.js";$/m);
+  assert.match(registered, /^declare module 'react' \{/m);
+  assert.match(registered, /declare global \{\n {2}namespace svelteHTML \{/);
+
+  // The class entry still exports every type, but adds no tag.
+  const index = await readFile(path.join(cwd, "dist/index.d.ts"), "utf-8");
+  assert.match(index, /^export \* from "\.\/custom-element-jsx\.js";$/m);
+  assert.deepEqual(
+    consumerErrors(cwd, tagConsumer("./dist/registered.js")),
+    [],
+  );
+  const classErrors = consumerErrors(cwd, tagConsumer("./dist/index.js"));
+  assert.equal(classErrors.length, 1);
+  assert.match(classErrors[0], /"auro-thing"/);
+  assert.deepEqual(
+    consumerErrors(
+      cwd,
+      'import type { AuroThingProps, CustomElements } from "./dist/index.js";\nexport type T = [AuroThingProps, CustomElements["auro-thing"]];\n',
+    ),
+    [],
+  );
+});
+
+test("a root entry given as a string to registered.js takes its types from registered.d.ts", async (t) => {
+  const cwd = await tempCwd(t);
+  await stageProject(cwd, {
+    packageFields: {
+      exports: { ".": "./dist/registered.js", "./class": "./dist/index.js" },
+    },
+  });
+
+  const result = emitTypeDeclarations({ cwd });
+
+  assert.equal(result.tagsOnRegisteredEntry, true);
+  assert.ok(result.files.some((file) => file.endsWith("registered.d.ts")));
+});
+
+test("when the root entry's types are index.d.ts, index.d.ts keeps declaring the default tag", async (t) => {
+  const cwd = await tempCwd(t);
+  await stageProject(cwd, {
+    packageFields: {
+      types: "dist/index.d.ts",
+      exports: {
+        ".": { types: "./dist/index.d.ts", default: "./dist/registered.js" },
+        "./class": { types: "./dist/index.d.ts", default: "./dist/index.js" },
+      },
+    },
+  });
+
+  const result = emitTypeDeclarations({ cwd });
+
+  assert.equal(result.tagsOnRegisteredEntry, false);
+  assert.equal(
+    result.files.some((file) => file.endsWith("registered.d.ts")),
+    false,
+  );
+  await assert.rejects(
+    readFile(path.join(cwd, "dist/registered.d.ts"), "utf-8"),
+    { code: "ENOENT" },
+  );
+  assert.deepEqual(consumerErrors(cwd, tagConsumer("./dist/index.js")), []);
+});
+
+/**
+ * `package.json` shapes and the declaration file `rootEntryTypes` reads for the
+ * root entry, relative to the project, or `undefined` when it names none.
+ */
+const ROOT_ENTRY_CASES: [
+  string,
+  Record<string, unknown>,
+  string | undefined,
+][] = [
+  ["no exports map, types field", { types: "dist/a.d.ts" }, "dist/a.d.ts"],
+  [
+    "no exports map, typings field",
+    { typings: "dist/a.d.ts", main: "dist/b.js" },
+    "dist/a.d.ts",
+  ],
+  ["no exports map, main field", { main: "dist/b.js" }, "dist/b.d.ts"],
+  ["no exports map, .mjs main", { main: "dist/b.mjs" }, "dist/b.d.mts"],
+  ["no exports map, .cjs main", { main: "dist/b.cjs" }, "dist/b.d.cts"],
+  [
+    "exports: null falls back to the fields",
+    { exports: null, types: "dist/a.d.ts" },
+    "dist/a.d.ts",
+  ],
+  ["no entry at all", {}, undefined],
+  ["exports as a string", { exports: "./dist/a.js" }, "dist/a.d.ts"],
+  [
+    "a conditions-only root with types",
+    { exports: { types: "./dist/a.d.ts", default: "./dist/b.js" } },
+    "dist/a.d.ts",
+  ],
+  [
+    "a conditions-only root with no types",
+    { exports: { import: "./dist/b.js", require: "./dist/c.cjs" } },
+    "dist/b.d.ts",
+  ],
+  [
+    "nested conditions",
+    {
+      exports: {
+        ".": {
+          import: { types: "./dist/a.d.mts", default: "./dist/a.mjs" },
+          require: { types: "./dist/a.d.cts", default: "./dist/a.cjs" },
+        },
+      },
+    },
+    "dist/a.d.mts",
+  ],
+  [
+    "types wins over an earlier runtime condition",
+    {
+      exports: {
+        ".": { default: "./dist/b.js", types: "./dist/a.d.ts" },
+      },
+    },
+    "dist/a.d.ts",
+  ],
+  [
+    "an array target takes the first entry that resolves",
+    {
+      exports: {
+        ".": [{ worker: "./dist/w.js" }, "./dist/registered.js"],
+      },
+    },
+    "dist/registered.d.ts",
+  ],
+  [
+    "a condition that resolves to nothing falls through to the next",
+    {
+      exports: {
+        ".": { types: { browser: "./x.d.ts" }, default: "./dist/b.js" },
+      },
+    },
+    "dist/b.d.ts",
+  ],
+  [
+    "a wildcard target names no file",
+    { exports: { ".": "./dist/*.js" } },
+    undefined,
+  ],
+  [
+    "an exports map with no root entry",
+    { exports: { "./class": "./dist/index.js" } },
+    undefined,
+  ],
+  [
+    "unknown conditions only",
+    { exports: { ".": { browser: "./dist/b.js" } } },
+    undefined,
+  ],
+];
+
+for (const [name, fields, expected] of ROOT_ENTRY_CASES) {
+  test(`rootEntryTypes: ${name}`, async (t) => {
+    const cwd = await tempCwd(t);
+    await writeFile(path.join(cwd, "package.json"), JSON.stringify(fields));
+
+    assert.equal(
+      rootEntryTypes(cwd),
+      expected === undefined ? undefined : path.resolve(cwd, expected),
+    );
+  });
+}
+
+test("rootEntryTypes returns undefined when package.json is missing or invalid", async (t) => {
+  const cwd = await tempCwd(t);
+  assert.equal(rootEntryTypes(cwd), undefined);
+
+  await writeFile(path.join(cwd, "package.json"), "{ not json");
+  assert.equal(rootEntryTypes(cwd), undefined);
+});
+
+test("rootEntryTypes stops following conditions nested too deep", async (t) => {
+  const cwd = await tempCwd(t);
+  let target: unknown = "./dist/registered.js";
+  for (let depth = 0; depth < 20; depth++) target = { default: target };
+  await writeFile(
+    path.join(cwd, "package.json"),
+    JSON.stringify({ exports: { ".": target } }),
+  );
+
+  assert.equal(rootEntryTypes(cwd), undefined);
+});
+
+test("splitTagDeclarations splits the framework types into the types and the tag blocks", () => {
+  const frameworkTypes = buildFrameworkTypes(
+    thingManifest() as unknown as CemManifest,
+  );
+  assert.ok(frameworkTypes);
+
+  const split = splitTagDeclarations(frameworkTypes);
+
+  assert.ok(split);
+  assert.doesNotMatch(split.types, /^declare (module|global)\b/m);
+  assert.match(split.tagDeclarations, /^declare (module|global)\b/);
+  assert.ok(split.referencedTypes.includes("CustomElements"));
+  // Nothing is lost or duplicated, only the whitespace between the halves.
+  const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+  assert.equal(
+    squash(`${split.types}\n${split.tagDeclarations}`),
+    squash(frameworkTypes),
+  );
+});
+
+test("splitTagDeclarations returns undefined when there are no tag blocks", () => {
+  assert.equal(
+    splitTagDeclarations("export type CustomElements = {};\n"),
+    undefined,
   );
 });
 
@@ -742,6 +1024,47 @@ test("framework types that don't type-check are left out instead of failing the 
     consumerErrors(
       cwd,
       'import { AuroThing } from "./dist/index.js";\nexport type T = AuroThing;\n',
+    ),
+    [],
+  );
+});
+
+test("framework types that don't type-check leave registered.d.ts re-exporting only the classes", async (t) => {
+  const cwd = await tempCwd(t);
+  const manifest = thingManifest();
+  manifest.modules.push({
+    kind: "javascript-module",
+    path: "src/auro-thing-two.js",
+    declarations: [
+      {
+        ...structuredClone(manifest.modules[0].declarations[0]),
+        tagName: "auro-thing-two",
+      },
+    ],
+    exports: [
+      {
+        kind: "js",
+        name: "AuroThing",
+        declaration: { name: "AuroThing", module: "src/auro-thing-two.js" },
+      },
+    ],
+  });
+  await stageProject(cwd, { manifest, packageFields: REGISTERED_ENTRY });
+
+  const result = emitTypeDeclarations({ cwd });
+
+  assert.match(
+    result.frameworkTypesError ?? "",
+    /Duplicate identifier 'AuroThing'/,
+  );
+  assert.equal(
+    await readFile(path.join(cwd, "dist/registered.d.ts"), "utf-8"),
+    'export * from "./index.js";\n',
+  );
+  assert.deepEqual(
+    consumerErrors(
+      cwd,
+      'import { AuroThing } from "./dist/registered.js";\nexport type T = AuroThing;\n',
     ),
     [],
   );

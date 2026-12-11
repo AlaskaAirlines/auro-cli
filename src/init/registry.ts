@@ -34,22 +34,232 @@ import type { ResolvedComponent } from "#init/resolver.js";
 const AURO_PREFIX = "auro-";
 
 /**
- * The consumer source files both the AST scan and the formkit migration walk: JS/TS
- * in every common extension plus Svelte single-file components. Shared so the two
- * stay in lockstep — anything the scanner reads is a file the migration may rewrite.
+ * The dot directories that hold a project's own code that loads components:
+ * Storybook's config and preview, and a VitePress theme. Glob wildcards skip
+ * dot directories, so these are named. Others, such as `.git`, `.next`,
+ * `.svelte-kit` or an editor's or tool's folder, hold history, build output or
+ * copies of other checkouts, and stay skipped.
  */
-export const SOURCE_GLOB = "**/*.{js,jsx,ts,tsx,mjs,cjs,svelte}";
+const SOURCE_DOT_DIRECTORIES = [".storybook", ".vitepress"];
+
+/** Gets `pattern` plus the same pattern inside each {@link SOURCE_DOT_DIRECTORIES}. */
+function withDotDirectories(pattern: string): string[] {
+  return [pattern, `**/{${SOURCE_DOT_DIRECTORIES.join(",")}}/${pattern}`];
+}
 
 /**
- * Directories excluded from {@link SOURCE_GLOB} — dependencies and build output,
- * whose Auro `static register` defaults would be false positives (scan) and are not
- * the consumer's own source to rewrite (migration).
+ * The consumer source files both the AST scan and the formkit migration walk:
+ * JS/TS in every common extension, plus Svelte and Vue single-file components.
+ * It's shared so the two stay in lockstep, and any source file the scanner
+ * parses is one the migration may rewrite. Markup files ({@link MARKUP_GLOB})
+ * are only searched by the scan, never rewritten.
+ */
+export const SOURCE_GLOB = withDotDirectories(
+  "**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts,svelte,vue}",
+);
+
+/** Single-file component extensions whose logic lives in `<script>` blocks. */
+const SFC_EXTENSIONS = new Set([".svelte", ".vue"]);
+
+/**
+ * Markup and server-side template files the scan searches for canonical
+ * `<auro-*>` tags ({@link canonicalTagUses}), alongside {@link SOURCE_GLOB}.
+ * Only the inline scripts of HTML and Astro files are parsed
+ * ({@link inlineScripts}); the formkit migration doesn't rewrite any of them.
+ * Plain Markdown is left out, since a README's examples show tags without
+ * using them.
+ */
+const MARKUP_GLOB = withDotDirectories(
+  "**/*.{html,htm,astro,mdx,cshtml,razor,njk,hbs,handlebars,ejs,liquid,php,erb,pug,twig,jsp,aspx}",
+);
+
+/**
+ * A CDN URL that stops exactly where a package name begins: the package root
+ * of a known CDN host (`https://cdn.jsdelivr.net/npm/`, `https://unpkg.com/`,
+ * `https://esm.sh/v135/`, `https://ga.jspm.io/npm:`), or the `,npm/` between
+ * the files of a jsDelivr `combine` URL.
+ */
+const CDN_PACKAGE_ROOT = String.raw`//(?:(?:cdn|fastly)\.jsdelivr\.net/(?:combine/)?npm/|unpkg\.com/|esm\.sh/(?:(?:v\d+|stable)/)?\*?|esm\.run/|cdn\.skypack\.dev/|jspm\.dev/|ga\.jspm\.io/npm:)|,npm/`;
+
+/** A `node_modules/` directory, where a package name begins. */
+const NODE_MODULES_ROOT = String.raw`(?<![\w.-])node_modules/`;
+
+/**
+ * A point in a module path where any package name can begin: a CDN package
+ * root ({@link CDN_PACKAGE_ROOT}), an `npm:` prefix or a `node_modules/`
+ * directory. An `import()` or `require()` path built at runtime that stops
+ * there, such as `"https://cdn.jsdelivr.net/npm/" + name`, could load any
+ * installed package.
+ */
+const PACKAGE_ROOT = new RegExp(
+  `(?:${CDN_PACKAGE_ROOT}|npm:|${NODE_MODULES_ROOT})$`,
+);
+
+/**
+ * A file that loads no component code when imported: data, styles, images,
+ * fonts, documents, source maps and type declarations.
+ */
+const NON_CODE_FILE =
+  /\.(?:json|css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|eot|md|txt|map|html?|d\.[cm]?ts)$/i;
+
+/**
+ * Whether a module path names a {@link NON_CODE_FILE}, ignoring any query or
+ * hash, or asks a bundler for a file's text or URL (`?raw`, `?url`) rather
+ * than running it.
+ */
+function isNonCodeFile(specifier: string): boolean {
+  return (
+    NON_CODE_FILE.test(specifier.replace(/[?#].*$/, "")) ||
+    /\?(?:[^#]*&)?(?:raw|url)(?:[&#=]|$)/.test(specifier)
+  );
+}
+
+/** A TypeScript declaration file, which loads and renders nothing. */
+const DECLARATION_FILE = /\.d\.[cm]?ts$/i;
+
+/**
+ * Comments in HTML, in JavaScript and JSX (`//` and `/* *\/` that start a line
+ * or follow a space, `;`, a bracket or a brace, so the `//` of a URL isn't
+ * one), and in the server-side template languages {@link MARKUP_GLOB} reads:
+ * Handlebars `{{! }}`, EJS `<%# %>`, JSP and ASP.NET `<%-- --%>`, and Razor
+ * `@* *@`.
+ */
+const COMMENT =
+  /<!--[\s\S]*?-->|\{\{!--[\s\S]*?--\}\}|\{\{![\s\S]*?\}\}|<%#[\s\S]*?%>|<%--[\s\S]*?--%>|@\*[\s\S]*?\*@|(?<=^|[\s;)}])\/\/[^\n]*|(?<=^|[\s;{(])\/\*[\s\S]*?\*\//gm;
+
+/**
+ * A Nunjucks, Twig or Jinja `{# #}` comment, but not the `{#` inside a
+ * Handlebars `{{#each}}`. Not read in Svelte or Handlebars files, whose
+ * `{#if}` and `{{#each}}` blocks start the same way.
+ */
+const HASH_COMMENT = /(?<!\{)\{#[\s\S]*?#\}/g;
+
+/** Extensions whose blocks start with `{#`, so {@link HASH_COMMENT} isn't read. */
+const HASH_BLOCK_EXTENSIONS = new Set([".svelte", ".hbs", ".handlebars"]);
+
+/**
+ * Inline code spans and fenced code blocks in MDX. They show code to the
+ * reader, such as a tag in backticks, and render nothing.
+ */
+const MDX_CODE = /^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$|`[^`\n]+`/gm;
+
+/** Gets `text` with every regex special character escaped. */
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Gets the pattern for a use of one of `tags` ({@link canonicalTagUses}), or
+ * `null` when there are none. Longer tags come first, so `auro-radio-group`
+ * is tried before `auro-radio`. The groups are: 1, an element's tag; 2 and 3,
+ * a string's quote and tag; 4, a `:` after the string; 5, a Pug element's tag
+ * (only when `pug` is set).
+ */
+function tagUsePattern(tags: readonly string[], pug: boolean): RegExp | null {
+  if (tags.length === 0) {
+    return null;
+  }
+  const alternatives = [...new Set(tags)]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegExp)
+    .join("|");
+  const element = `<\\/?(${alternatives})(?=[\\s/>])`;
+  // Not a parameter's default, such as the `register(name = "auro-input")`
+  // in a copy of Auro's own code.
+  const string = `(?<![(,]\\s*[\\w$]+\\s*=\\s*)(["'\`])(${alternatives})\\2(\\s*:)?`;
+  // A Pug element starts its line: `auro-radio(value="a")`.
+  const pugElement = `^[ \\t]*(${alternatives})(?=[\\s(.#=:]|$)`;
+  return new RegExp(
+    [element, string, ...(pug ? [pugElement] : [])].join("|"),
+    "gim",
+  );
+}
+
+/** Whether the text before `index` ends, past any spaces, in `{` or `,`. */
+function afterObjectOpenOrComma(text: string, index: number): boolean {
+  return /[{,]\s*$/.test(text.slice(Math.max(0, index - 200), index));
+}
+
+/**
+ * Gets where the text of a file uses one of the canonical tags `tags`, as the
+ * 1-based line of each tag's first use. A use is an element (`<auro-input`
+ * or `</auro-input` followed by a space, `/` or `>`, so `<auro-radio-group>`
+ * isn't a use of `auro-radio`), a Pug element (`auro-radio(value="a")`), or
+ * a string that is exactly the tag (`createElement("auro-input")`,
+ * `querySelector('auro-input')`), unless it's an object key or a parameter's
+ * default. A package path such as `@aurodesignsystem/auro-formkit/
+ * auro-input` isn't a use, and neither is a selector that only contains the
+ * tag. Comments ({@link COMMENT}) are left out, and so are an MDX file's code
+ * samples ({@link MDX_CODE}).
+ *
+ * A use is evidence the project runs the tag itself, whatever loads the
+ * component: an import the scan can't see, a CDN script or a page in another
+ * template language.
+ *
+ * @param extension - The file's extension, such as `.mdx`.
+ */
+export function canonicalTagUses(
+  text: string,
+  tags: readonly string[],
+  extension = "",
+): Map<string, number> {
+  const uses = new Map<string, number>();
+  const pattern = tagUsePattern(tags, extension === ".pug");
+  if (pattern === null) {
+    return uses;
+  }
+  // Blank out comments and code samples but keep their line breaks, so the
+  // line numbers still point into the file.
+  const blank = (removed: string): string => removed.replace(/[^\n]/g, "");
+  let searched = text.replace(COMMENT, blank);
+  if (!HASH_BLOCK_EXTENSIONS.has(extension)) {
+    searched = searched.replace(HASH_COMMENT, blank);
+  }
+  if (extension === ".mdx") {
+    searched = searched.replace(MDX_CODE, blank);
+  }
+  let line = 1;
+  let counted = 0;
+  for (const match of searched.matchAll(pattern)) {
+    const tag = (match[1] ?? match[3] ?? match[5]).toLowerCase();
+    if (uses.has(tag)) {
+      continue;
+    }
+    // A string before a `:` is an object key after `{` or `,`, but a use in
+    // a `?:` branch or a `case`.
+    if (
+      match[4] !== undefined &&
+      afterObjectOpenOrComma(searched, match.index)
+    ) {
+      continue;
+    }
+    for (let i = counted; i < match.index; i++) {
+      if (searched.charCodeAt(i) === 10) {
+        line++;
+      }
+    }
+    counted = match.index;
+    uses.set(tag, line);
+  }
+  return uses;
+}
+
+/**
+ * Directories excluded from {@link SOURCE_GLOB} and {@link MARKUP_GLOB}:
+ * dependencies and build output, including VitePress's prebundled
+ * dependencies, a built Storybook and Playwright's reports. Bundled copies of
+ * Auro's code there would be false positives for the scan, and they aren't
+ * the consumer's own source for the migration to rewrite.
  */
 export const SOURCE_GLOB_IGNORE = [
   "**/node_modules/**",
   "**/dist/**",
   "**/build/**",
   "**/coverage/**",
+  "**/.vitepress/cache/**",
+  "**/storybook-static/**",
+  "**/playwright-report/**",
+  "**/test-results/**",
 ];
 
 /** A registry-layer failure with a caller-presentable message. */
@@ -147,12 +357,43 @@ export interface RegistrationMatch {
 export interface RegistrationScan {
   matches: RegistrationMatch[];
   /**
-   * Callee class names that called `register()` with **no argument** — the
-   * canonical default-tag registration (e.g. `AuroButton.register()` registers
-   * `<auro-button>`). Optional so callers may omit it; the planner reads it to
-   * warn when a default registration is grounded under a custom prefix.
+   * Callee class names that called `register()` with **no argument**, the
+   * canonical default-tag registration. For example, `AuroButton.register()`
+   * registers `<auro-button>`. Optional so callers may omit it; the planner
+   * reads it to warn when a default registration is grounded under a custom
+   * prefix.
    */
   defaultRegistrations?: string[];
+  /**
+   * Every module the source loads at runtime:
+   *
+   * - `import` and `export ... from` declarations, side-effect imports
+   *   included and type-only ones excluded, plus `import x = require('<x>')`.
+   * - `import('<x>')` and `require('<x>')` calls, with every path a `?:`,
+   *   `??`, `||` or `&&` argument could be. When the path is built at
+   *   runtime, its fixed start is recorded with a trailing `*`, such as
+   *   `@aurodesignsystem/auro-formkit/*`. A path that stops where any package
+   *   name begins, such as `"https://cdn.jsdelivr.net/npm/" + name`, counts as
+   *   loading any installed package.
+   * - Imports of files that aren't code, such as a `package.json` or a
+   *   stylesheet, are left out.
+   *
+   * Only module syntax is read. A component loaded any other way, such as a
+   * CDN `<script src>` or a bundler alias, isn't here: the planner lists it in
+   * {@link TagResolutionPlan.uncheckedComponents} unless the project uses its
+   * canonical tag ({@link canonicalTagUses}).
+   *
+   * The planner reads it to tell which installed components the project uses.
+   * Optional so callers may omit it; when absent, usage is treated as unknown.
+   */
+  importedModules?: string[];
+  /**
+   * Each canonical `auro-*` tag the project's files use as an element or a
+   * string ({@link canonicalTagUses}), with where it's first used, as
+   * `<path relative to the project>:<line>`. Filled by {@link scanProject}.
+   * The planner warns when such a tag is grounded under a different tag.
+   */
+  canonicalTagUses?: Map<string, string>;
   warnings: string[];
 }
 
@@ -186,19 +427,24 @@ function staticTag(arg: ts.Expression | undefined): string | null {
 }
 
 /**
- * Scan one source string for `<Class>.register('<tag>')` calls. Purely syntactic
- * (`ts.createSourceFile`, no type-checker): captures every call whose first
- * argument is a static tag. A `register()` with **no argument** is the canonical
- * default-tag registration — recorded (by callee class name) in
- * `defaultRegistrations`, never warned, since the tag is known (the component's
- * `auro-*` tag). Any `.register(...)` whose tag is a template with substitutions,
- * an identifier, a call, or a spread is warned and skipped — the scan never
- * guesses a computed tag. A parse failure warns and yields no matches for that
- * file rather than throwing.
+ * Scans one source string for `<Class>.register('<tag>')` calls and the modules
+ * it loads. The scan is syntactic only (`ts.createSourceFile`, no type-checker).
  *
- * `scriptKind` defaults to the one inferred from `filePath`'s extension; callers
- * that feed extracted source under a different-looking path (e.g. a Svelte
- * `<script lang="ts">` block scanned under its `.svelte` path) pass it explicitly.
+ * - A call with a static tag is recorded in `matches`.
+ * - A `register()` with no argument registers the component's default `auro-*`
+ *   tag. It's recorded by class name in `defaultRegistrations` and isn't warned.
+ * - A tag that isn't static (a template with substitutions, an identifier, a
+ *   call, or a spread) is warned and skipped. The scan never guesses a tag.
+ * - Every module loaded with a static specifier, or the fixed start of a
+ *   computed `import()` or `require()` path followed by `*`, is recorded in
+ *   `importedModules`, so the planner can tell which components are used.
+ *
+ * A file that can't be parsed is warned and yields no matches.
+ *
+ * @param scriptKind - The script kind to parse as. Defaults to the kind for
+ *   `filePath`'s extension. Pass it when the source comes from another file
+ *   type, such as a Svelte `<script lang="ts">` block scanned under its
+ *   `.svelte` path.
  */
 export function scanSource(
   filePath: string,
@@ -207,6 +453,7 @@ export function scanSource(
 ): RegistrationScan {
   const matches: RegistrationMatch[] = [];
   const defaultRegistrations: string[] = [];
+  const importedModules: string[] = [];
   const warnings: string[] = [];
 
   let sourceFile: ts.SourceFile;
@@ -222,11 +469,13 @@ export function scanSource(
     return {
       matches,
       defaultRegistrations,
+      importedModules,
       warnings: [`${filePath}: could not be parsed; skipped.`],
     };
   }
 
   const visit = (node: ts.Node): void => {
+    importedModules.push(...loadedModules(node));
     if (
       ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&
@@ -258,10 +507,214 @@ export function scanSource(
   };
   visit(sourceFile);
 
-  return { matches, defaultRegistrations, warnings };
+  return {
+    matches,
+    defaultRegistrations,
+    importedModules: [...new Set(importedModules)],
+    warnings,
+  };
 }
 
-/** One extracted Svelte `<script>` block: its inner source and its language. */
+/**
+ * Gets the module specifiers `node` loads at runtime: an `import` or
+ * `export ... from` declaration (including a bare side-effect import) that
+ * isn't type-only, a TypeScript `import x = require('<x>')`, or an
+ * `import('<x>')` / `require('<x>')` call. Any other node returns `[]`. A
+ * type-only import loads nothing, so it isn't evidence of use.
+ *
+ * An `import()` or `require()` call returns every path its argument could be
+ * ({@link pathStarts}): both branches of a `?:`, `??`, `||` or `&&`, and for a
+ * path built at runtime its fixed leading part followed by
+ * {@link COMPUTED_MARKER}. So a lazy loader such as
+ * `` import(`@aurodesignsystem/auro-formkit/${name}`) `` still counts as
+ * loading that package.
+ */
+function loadedModules(node: ts.Node): string[] {
+  // TypeScript's `import x = require("<x>")`.
+  if (ts.isImportEqualsDeclaration(node)) {
+    const specifier =
+      !node.isTypeOnly && ts.isExternalModuleReference(node.moduleReference)
+        ? staticTag(node.moduleReference.expression)
+        : null;
+    return specifier === null ? [] : [specifier];
+  }
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+    const typeOnly = ts.isImportDeclaration(node)
+      ? node.importClause?.isTypeOnly === true
+      : node.isTypeOnly;
+    const specifier =
+      !typeOnly && node.moduleSpecifier
+        ? staticTag(node.moduleSpecifier)
+        : null;
+    return specifier === null || isNonCodeFile(specifier) ? [] : [specifier];
+  }
+  if (isDynamicLoad(node)) {
+    const arg = node.arguments[0];
+    // A `package.json`, stylesheet or other file that isn't code loads no
+    // component, even when its path is built at runtime.
+    const texts = arg ? joinedTexts(arg) : null;
+    if (texts?.every((text) => isNonCodeFile(text))) {
+      return [];
+    }
+    return [
+      ...pathStarts(arg)
+        .filter((start) => start.text !== "")
+        .map((start) =>
+          start.complete ? start.text : `${start.text}${COMPUTED_MARKER}`,
+        ),
+      ...(texts ?? []).flatMap(packageAfterBase),
+    ];
+  }
+  return [];
+}
+
+/** The scope every Auro package is published under. */
+const AURO_SCOPE = "@aurodesignsystem/";
+
+/**
+ * Gets the Auro package path in an `import()` or `require()` path whose base
+ * is computed, such as `` `${CDN}/@aurodesignsystem/auro-formkit@6/auro-radio/+esm` ``
+ * or `CDN + "/@aurodesignsystem/…"`, which {@link pathStarts} can't read
+ * since the path's start isn't fixed. `text` is one of the path's
+ * {@link joinedTexts}. A part computed after the package's scope ends the
+ * path with {@link COMPUTED_MARKER}. Returns `[]` when the path's start is
+ * fixed or it names no Auro package.
+ */
+function packageAfterBase(text: string): string[] {
+  const at = text.indexOf(AURO_SCOPE);
+  if (at <= 0 || !text.slice(0, at).includes(RUNTIME_PLACEHOLDER)) {
+    return [];
+  }
+  const rest = text.slice(at).replace(/[?#].*$/, "");
+  const hole = rest.indexOf(RUNTIME_PLACEHOLDER);
+  return [hole === -1 ? rest : `${rest.slice(0, hole)}${COMPUTED_MARKER}`];
+}
+
+/** Whether `node` is an `import()` or `require()` call. */
+function isDynamicLoad(node: ts.Node): node is ts.CallExpression {
+  return (
+    ts.isCallExpression(node) &&
+    (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+      (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+  );
+}
+
+/** Whether `node` is a `+` expression. */
+function isSum(node: ts.Node): node is ts.BinaryExpression {
+  return (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.PlusToken
+  );
+}
+
+/** What {@link joinedTexts} puts in place of a part computed at runtime. */
+// biome-ignore lint/suspicious/noTemplateCurlyInString: a literal `${}`, standing in for a JavaScript substitution.
+const RUNTIME_PLACEHOLDER = "${}";
+
+/** The most texts {@link joinedTexts} returns for one expression. */
+const MAX_JOINED_TEXTS = 16;
+
+/**
+ * Gets the texts a string, a template or a `+` concatenation can be, with a
+ * `${}` in place of each part computed at runtime, or `null` when `node` is
+ * none of them. So `` `${CDN}@aurodesignsystem/auro-${n}` `` and
+ * `CDN + "@aurodesignsystem/auro-" + n` both read as
+ * `${}@aurodesignsystem/auro-${}`. A `?:` operand of a concatenation gives
+ * a text for each branch, up to {@link MAX_JOINED_TEXTS}.
+ */
+function joinedTexts(node: ts.Node): string[] | null {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    return [node.text];
+  }
+  if (ts.isTemplateExpression(node)) {
+    return [
+      node.head.text +
+        node.templateSpans
+          .map((span) => RUNTIME_PLACEHOLDER + span.literal.text)
+          .join(""),
+    ];
+  }
+  if (isSum(node)) {
+    const operand = (part: ts.Expression): string[] => {
+      if (ts.isParenthesizedExpression(part)) {
+        return operand(part.expression);
+      }
+      if (ts.isConditionalExpression(part)) {
+        return [...operand(part.whenTrue), ...operand(part.whenFalse)];
+      }
+      return joinedTexts(part) ?? [RUNTIME_PLACEHOLDER];
+    };
+    const rights = operand(node.right);
+    return operand(node.left)
+      .flatMap((left) => rights.map((right) => left + right))
+      .slice(0, MAX_JOINED_TEXTS);
+  }
+  return null;
+}
+
+/**
+ * Appended to the fixed start of a module path built at runtime, so the
+ * planner can tell `@aurodesignsystem/auro-` (the start of any `auro-*`
+ * package) from a real specifier. No real module specifier ends with it.
+ */
+const COMPUTED_MARKER = "*";
+
+/** The fixed leading part of a module path, and whether that's the whole path. */
+interface PathStart {
+  text: string;
+  complete: boolean;
+}
+
+/**
+ * Gets the fixed leading part of each path an expression could evaluate to.
+ * A static string is complete. A template contributes the text before its
+ * first `${}`. A `+` concatenation joins its strings from the left until the
+ * first part that isn't fixed, so `"@aurodesignsystem/" + "auro-button"` is
+ * complete. A `?:` contributes both branches, and `??`, `||` and `&&`
+ * contribute both sides. Any other expression, such as a variable, has no
+ * fixed start and contributes nothing.
+ */
+function pathStarts(arg: ts.Expression | undefined): PathStart[] {
+  if (!arg) {
+    return [];
+  }
+  if (ts.isParenthesizedExpression(arg)) {
+    return pathStarts(arg.expression);
+  }
+  if (ts.isConditionalExpression(arg)) {
+    return [...pathStarts(arg.whenTrue), ...pathStarts(arg.whenFalse)];
+  }
+  if (ts.isTemplateExpression(arg)) {
+    return [{ text: arg.head.text, complete: false }];
+  }
+  if (ts.isBinaryExpression(arg)) {
+    switch (arg.operatorToken.kind) {
+      case ts.SyntaxKind.QuestionQuestionToken:
+      case ts.SyntaxKind.BarBarToken:
+      case ts.SyntaxKind.AmpersandAmpersandToken:
+        return [...pathStarts(arg.left), ...pathStarts(arg.right)];
+      case ts.SyntaxKind.PlusToken:
+        return pathStarts(arg.left).flatMap((left) => {
+          if (!left.complete) {
+            return [left];
+          }
+          const rights = pathStarts(arg.right);
+          return rights.length > 0
+            ? rights.map((right) => ({
+                text: left.text + right.text,
+                complete: right.complete,
+              }))
+            : [{ text: left.text, complete: false }];
+        });
+      default:
+        return [];
+    }
+  }
+  const text = staticTag(arg);
+  return text === null ? [] : [{ text, complete: true }];
+}
+
+/** One extracted Svelte or Vue `<script>` block: its inner source and its language. */
 interface SvelteScript {
   content: string;
   scriptKind: ts.ScriptKind;
@@ -270,19 +723,25 @@ interface SvelteScript {
 // A Svelte `<script ...>...</script>` block. Non-greedy body so it stops at the
 // first closing tag; `gi` walks every block (an instance block plus an optional
 // `context="module"` / Svelte-5 `module` block).
-const SVELTE_SCRIPT = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+// Quoted attribute values may contain `>`, as in Svelte's `generics="T extends
+// Foo<Bar>"` or Vue's `generic="..."`, so a quoted value is read whole.
+const SVELTE_SCRIPT =
+  /<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script>/gi;
 // A `lang="ts"` / `lang='typescript'` (quotes optional) attribute → TypeScript.
 const SVELTE_LANG_TS = /\blang\s*=\s*["']?(?:ts|typescript)["']?/i;
+// A Vue `lang="tsx"` attribute → TSX.
+const SVELTE_LANG_TSX = /\blang\s*=\s*["']?tsx["']?/i;
 
 /**
- * Pull the JS/TS out of a Svelte single-file component. A `.svelte` file's logic
- * lives in one or more `<script>` blocks (an instance block plus an optional
- * `context="module"`/`module` block); the surrounding template markup and
- * `<style>` are not parseable as a module, so only the script bodies are
- * returned — each tagged TS or JS from its `lang` attribute. Returns `[]` when
- * the component has no `<script>` block. Purely lexical (no Svelte compiler): a
- * literal `</script>` inside a string would end a block early, an accepted v1
- * limitation.
+ * Gets the script blocks of a Svelte or Vue single-file component. A `.svelte`
+ * file's logic lives in one or more `<script>` blocks (an instance block plus
+ * an optional `context="module"` or `module` block), and a `.vue` file's in
+ * `<script>` and `<script setup>` blocks. The template markup and `<style>`
+ * around them can't be parsed as a module, so only the script bodies are
+ * returned, each tagged TSX, TS, or JS from its `lang` attribute. Returns `[]`
+ * when the component has no `<script>` block. The match is purely lexical (no
+ * Svelte or Vue compiler), so a literal `</script>` inside a string ends a
+ * block early, an accepted v1 limitation.
  */
 export function extractSvelteScripts(source: string): SvelteScript[] {
   const scripts: SvelteScript[] = [];
@@ -294,9 +753,11 @@ export function extractSvelteScripts(source: string): SvelteScript[] {
     const [, attributes, content] = match;
     scripts.push({
       content,
-      scriptKind: SVELTE_LANG_TS.test(attributes)
-        ? ts.ScriptKind.TS
-        : ts.ScriptKind.JS,
+      scriptKind: SVELTE_LANG_TSX.test(attributes)
+        ? ts.ScriptKind.TSX
+        : SVELTE_LANG_TS.test(attributes)
+          ? ts.ScriptKind.TS
+          : ts.ScriptKind.JS,
     });
     match = SVELTE_SCRIPT.exec(source);
   }
@@ -304,15 +765,57 @@ export function extractSvelteScripts(source: string): SvelteScript[] {
 }
 
 /**
- * Scan the project's own sources under `cwd` for existing registrations. Globs
- * `**\/*.{js,jsx,ts,tsx,mjs,cjs,svelte}` (excluding `node_modules`/`dist`/`build`/
- * `coverage` — Auro's own `static register` defaults would be false positives),
- * reads each file, and aggregates {@link scanSource}. A `.svelte` file is scanned
- * per extracted `<script>` block ({@link extractSvelteScripts}) so its template
- * markup never reaches the parser. A read failure on one file warns and continues.
+ * Markup files whose inline scripts are plain JavaScript or TypeScript: HTML,
+ * and Astro (its `---` frontmatter too). A server-side template's scripts can
+ * hold template tags, so they aren't parsed.
  */
-export function scanProject(cwd: string): RegistrationScan {
+const INLINE_SCRIPT_EXTENSIONS = new Set([".html", ".htm", ".astro"]);
+
+/** An Astro component's frontmatter: TypeScript between `---` lines at the top. */
+const ASTRO_FRONTMATTER = /^\s*---\r?\n([\s\S]*?)\r?\n---/;
+
+/**
+ * Gets the inline scripts of an HTML or Astro file
+ * ({@link INLINE_SCRIPT_EXTENSIONS}): its `<script>` blocks
+ * ({@link extractSvelteScripts}) and an Astro file's frontmatter.
+ */
+function inlineScripts(source: string, extension: string): SvelteScript[] {
+  const scripts = extractSvelteScripts(source);
+  const frontmatter =
+    extension === ".astro" ? ASTRO_FRONTMATTER.exec(source)?.[1] : undefined;
+  return frontmatter === undefined
+    ? scripts
+    : [{ content: frontmatter, scriptKind: ts.ScriptKind.TS }, ...scripts];
+}
+
+/**
+ * Scans the project's own sources under `cwd` for existing registrations, the
+ * modules they load, and uses of canonical tags. It globs {@link SOURCE_GLOB},
+ * skipping {@link SOURCE_GLOB_IGNORE} (Auro's own `static register` defaults
+ * in `node_modules` would be false positives), reads each file, and combines
+ * the {@link scanSource} results, `importedModules` included. The globs read
+ * `.storybook` and `.vitepress` but no other dot directory
+ * ({@link SOURCE_DOT_DIRECTORIES}). A `.svelte` or `.vue` file is scanned per
+ * extracted `<script>` block ({@link extractSvelteScripts}) so its template
+ * markup never reaches the parser, and an HTML or Astro file's inline scripts
+ * are scanned the same way ({@link inlineScripts}). Every source file, and every markup file
+ * ({@link MARKUP_GLOB}), is searched as text for uses of `canonicalTags`
+ * ({@link canonicalTagUses}). A read failure on one file warns and continues.
+ *
+ * @param canonicalTags - The installed components' canonical `auro-*` tags.
+ *   Leave it unset to skip the tag search.
+ */
+export function scanProject(
+  cwd: string,
+  canonicalTags: readonly string[] = [],
+): RegistrationScan {
   const files = globSync(SOURCE_GLOB, {
+    cwd,
+    absolute: true,
+    nodir: true,
+    ignore: SOURCE_GLOB_IGNORE,
+  });
+  const markup = globSync(MARKUP_GLOB, {
     cwd,
     absolute: true,
     nodir: true,
@@ -321,14 +824,23 @@ export function scanProject(cwd: string): RegistrationScan {
 
   const matches: RegistrationMatch[] = [];
   const defaultRegistrations: string[] = [];
+  const importedModules: string[] = [];
+  const tagUses = new Map<string, string>();
   const warnings: string[] = [];
   const collect = (scan: RegistrationScan): void => {
     matches.push(...scan.matches);
     defaultRegistrations.push(...(scan.defaultRegistrations ?? []));
+    importedModules.push(...(scan.importedModules ?? []));
     warnings.push(...scan.warnings);
   };
 
-  for (const file of files) {
+  const sources = new Set(files);
+  for (const file of [...files, ...markup]) {
+    // A type declaration loads and renders nothing, and generated ones (such
+    // as `HTMLElementTagNameMap` entries) name every tag.
+    if (DECLARATION_FILE.test(file)) {
+      continue;
+    }
     let source: string;
     try {
       source = readFileSync(file, "utf-8");
@@ -336,15 +848,35 @@ export function scanProject(cwd: string): RegistrationScan {
       warnings.push(`${file}: could not be read; skipped.`);
       continue;
     }
-    if (path.extname(file).toLowerCase() === ".svelte") {
+    const extension = path.extname(file).toLowerCase();
+    for (const [tag, line] of canonicalTagUses(
+      source,
+      canonicalTags,
+      extension,
+    )) {
+      if (!tagUses.has(tag)) {
+        tagUses.set(tag, `${path.relative(cwd, file)}:${line}`);
+      }
+    }
+    if (SFC_EXTENSIONS.has(extension)) {
       for (const { content, scriptKind } of extractSvelteScripts(source)) {
         collect(scanSource(file, content, scriptKind));
       }
-    } else {
+    } else if (sources.has(file)) {
       collect(scanSource(file, source));
+    } else if (INLINE_SCRIPT_EXTENSIONS.has(extension)) {
+      for (const { content, scriptKind } of inlineScripts(source, extension)) {
+        collect(scanSource(file, content, scriptKind));
+      }
     }
   }
-  return { matches, defaultRegistrations, warnings };
+  return {
+    matches,
+    defaultRegistrations,
+    importedModules,
+    canonicalTagUses: tagUses,
+    warnings,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -468,6 +1000,198 @@ function reconcileRegistrations(
   return { overrides, defaultRegistered, warnings };
 }
 
+/** One package a component can be imported from, with the path to import it. */
+interface Shipment {
+  component: ResolvedComponent;
+  pkg: string;
+  importPath: string;
+}
+
+/**
+ * Gets every package each component can be imported from: the package it was
+ * grounded from, plus any other installed package that registers the same tag
+ * (`alsoShippedBy`, such as auro-formkit when a standalone package won).
+ */
+function shipmentsOf(components: readonly ResolvedComponent[]): Shipment[] {
+  return components.flatMap((component) => [
+    { component, pkg: component.pkg, importPath: component.importPath },
+    ...(component.alsoShippedBy ?? []).map((source) => ({
+      component,
+      ...source,
+    })),
+  ]);
+}
+
+/**
+ * Gets the first path segment under `pkg` in `importPath`: `auro-checkbox` for
+ * `<formkit>/auro-checkbox/class` (shared by `auro-checkbox` and
+ * `auro-checkbox-group`), or `null` when the import path is the package root.
+ */
+function packageSubpath(pkg: string, importPath: string): string | null {
+  const prefix = `${pkg}/`;
+  return importPath.startsWith(prefix)
+    ? importPath.slice(prefix.length).split("/")[0]
+    : null;
+}
+
+/**
+ * Gets the path inside `pkg` that `specifier` loads: `""` for the package root,
+ * `auro-input/class` for `<pkg>/auro-input/class`, or `null` when `specifier`
+ * doesn't load `pkg`. Besides a bare specifier, it finds the package inside a
+ * longer path or URL, such as `../node_modules/<pkg>/dist/index.js` or a CDN
+ * `https://cdn.jsdelivr.net/npm/<pkg>@6.2.4/auro-input/+esm`, or after an
+ * `npm:` prefix (Deno, npm aliases), skipping a `@<version>` after the package
+ * name. A query or hash is ignored.
+ */
+function pathInPackage(specifier: string, pkg: string): string | null {
+  const escaped = pkg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(
+    `(?:^|/\\*?|npm:)${escaped}(?:@[^/]*)?(?:/(.*))?$`,
+  ).exec(specifier.replace(/[?#].*$/, ""));
+  return match ? (match[1] ?? "") : null;
+}
+
+/**
+ * Whether a computed path whose fixed part is `text` could go on to load
+ * `pkg`. That's when `text` stops where any package name can begin
+ * ({@link PACKAGE_ROOT}: `https://cdn.jsdelivr.net/npm/`, `npm:`,
+ * `node_modules/`), or partway through `pkg`'s name at a point where a
+ * specifier can begin:
+ *
+ * - After a package root, anywhere in the name, scope included
+ *   (`npm:@aurodesign`).
+ * - At the start of `text` or after any other `/`, once the name reaches the
+ *   end of its scope, so `@aurodesignsystem/` and
+ *   `@aurodesignsystem/auro-flight` both stop partway through
+ *   `@aurodesignsystem/auro-flightline`, but `@` and `./@` don't.
+ */
+function startsPackageName(text: string, pkg: string): boolean {
+  if (PACKAGE_ROOT.test(text)) {
+    return true;
+  }
+  const scopeEnd = pkg.startsWith("@") ? pkg.indexOf("/") + 1 : 1;
+  for (let end = pkg.length - 1; end >= 1; end--) {
+    const start = pkg.slice(0, end);
+    if (!text.endsWith(start)) {
+      continue;
+    }
+    const before = text.slice(0, text.length - start.length);
+    if (
+      PACKAGE_ROOT.test(before) ||
+      (end >= scopeEnd && (before === "" || before.endsWith("/")))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Gets the installed components that loading `specifier` loads. A component
+ * registered by more than one installed package is matched through each of
+ * them ({@link shipmentsOf}).
+ *
+ * A path built at runtime ends in {@link COMPUTED_MARKER} and counts as
+ * loading everything it could go on to load. When its fixed part stops partway
+ * through a package name, such as `@aurodesignsystem/` or
+ * `@aurodesignsystem/auro-flight` (which `auro-flightline` continues), every
+ * component of each package it could name counts as loaded
+ * ({@link startsPackageName}), along with the package it already names, if any.
+ */
+function componentsLoadedBy(
+  specifier: string,
+  shipments: readonly Shipment[],
+): ResolvedComponent[] {
+  const computed = specifier.endsWith(COMPUTED_MARKER);
+  const base = computed
+    ? specifier.slice(0, -COMPUTED_MARKER.length)
+    : specifier;
+  const loaded = new Set(componentsInPackage(base, computed, shipments));
+  if (computed) {
+    for (const shipment of shipments) {
+      if (startsPackageName(base, shipment.pkg)) {
+        loaded.add(shipment.component);
+      }
+    }
+  }
+  return [...loaded];
+}
+
+/**
+ * Gets the components loaded through the installed package `specifier` names.
+ *
+ * - The package root loads every component the package ships.
+ * - A subpath whose first segment is a component's subpath (the segment its
+ *   import path in that package uses) or its tag loads just the components
+ *   under it, so `<formkit>/auro-input` loads `auro-input` and not `auro-radio`.
+ *   When the path is `computed` and that segment is its last, the segment may
+ *   be cut short, so it loads every component whose subpath or tag starts
+ *   with it: `<formkit>/auro-check` loads `auro-checkbox`.
+ * - Any other path into the package, such as `<pkg>/dist/index.js` or a
+ *   single-component package's `<pkg>/class`, can't be tied to one component,
+ *   so it counts as loading every component the package ships.
+ */
+function componentsInPackage(
+  specifier: string,
+  computed: boolean,
+  shipments: readonly Shipment[],
+): ResolvedComponent[] {
+  const hits = shipments.flatMap((shipment) => {
+    const rest = pathInPackage(specifier, shipment.pkg);
+    return rest === null ? [] : [{ shipment, rest }];
+  });
+  if (hits.length === 0) {
+    return [];
+  }
+  // One specifier loads one package. If two package names both match, the
+  // longer one is the more specific.
+  const pkg = hits.reduce((a, b) =>
+    b.shipment.pkg.length > a.shipment.pkg.length ? b : a,
+  ).shipment.pkg;
+  const inPackage = hits.filter((hit) => hit.shipment.pkg === pkg);
+  const all = [...new Set(inPackage.map((hit) => hit.shipment.component))];
+  const { rest } = inPackage[0];
+  if (rest === "") {
+    return all;
+  }
+  const segment = rest.split("/")[0];
+  const cutShort = computed && !rest.includes("/");
+  const names = (name: string | null): boolean =>
+    name !== null && (cutShort ? name.startsWith(segment) : name === segment);
+  const bySubpath = inPackage
+    .filter(
+      ({ shipment }) =>
+        names(shipment.component.tagName) ||
+        names(packageSubpath(shipment.pkg, shipment.importPath)),
+    )
+    .map((hit) => hit.shipment.component);
+  return bySubpath.length > 0 ? [...new Set(bySubpath)] : all;
+}
+
+/**
+ * Gets the canonical tags of the components the scanned source loads, or `null` when
+ * usage can't be told. That's when the scan didn't record imports, or when no
+ * loaded module belongs to an installed Auro package (the project may load them
+ * through a bundler alias, or from files the scan doesn't read). `null` means
+ * "assume every component is used".
+ */
+function usedComponents(
+  components: readonly ResolvedComponent[],
+  importedModules: readonly string[] | undefined,
+): Set<string> | null {
+  if (importedModules === undefined) {
+    return null;
+  }
+  const shipments = shipmentsOf(components);
+  const used = new Set<string>();
+  for (const specifier of importedModules) {
+    for (const component of componentsLoadedBy(specifier, shipments)) {
+      used.add(component.tagName);
+    }
+  }
+  return used.size > 0 ? used : null;
+}
+
 /** Options controlling {@link planTagResolution}. */
 export interface PlanOptions {
   /** The loaded `auro.config.json`, if the project has one. */
@@ -501,7 +1225,12 @@ export interface TagResolutionPlan {
    * The subset of advisories where a resolved/grounded tag may **not match the
    * tag the app registers at runtime** — a prefix grounded a custom tag with no
    * corroborating `register()` in source, or a detected default `register()` was
-   * grounded under a custom prefix. These silently break IntelliSense (the
+   * grounded under a custom prefix. The first kind is raised for a component
+   * whose canonical tag the project uses, one the scanned source imports, or
+   * every component when usage can't be told from the scan; any other goes to
+   * {@link uncheckedComponents}. A component grounded by a config or scan
+   * override under a custom tag is raised too when the project's files still
+   * use its canonical tag. These silently break IntelliSense (the
    * generated artifacts key on a tag the markup never uses), so the caller
    * surfaces them in a prominent bordered banner rather than a plain line. See
    * {@link renderWarningBanner}.
@@ -515,6 +1244,16 @@ export interface TagResolutionPlan {
    * bordered banner. See {@link renderWarningBanner}.
    */
   noPrefixWarnings: string[];
+  /**
+   * Canonical tags grounded under the prefix with no `register()` for the
+   * grounded tag, where the scan saw neither an import of the component nor a
+   * use of its canonical tag. Most are installed but unused, such as the rest
+   * of auro-formkit. The scan reads only module syntax, so a component loaded
+   * another way (a CDN script, a bundler alias) also lands here rather than
+   * going unmentioned. The caller lists them on one quiet `ℹ` line instead of
+   * the red banner.
+   */
+  uncheckedComponents: string[];
 }
 
 /**
@@ -565,6 +1304,37 @@ export function planTagResolution(
   // Bare `auro-*` groundings — surfaced in a yellow banner (see the
   // TagResolutionPlan.noPrefixWarnings doc).
   const noPrefixWarnings: string[] = [];
+  // Prefixed components with no evidence of use (see the
+  // TagResolutionPlan.uncheckedComponents doc).
+  const uncheckedComponents: string[] = [];
+  // Components the source loads; `null` = unknown, so every one counts as used.
+  const used = usedComponents(components, scan?.importedModules);
+
+  // A config- or scan-grounded custom tag whose default tag the project's own
+  // files still use: that markup disagrees with every generated artifact,
+  // however the grounding was chosen. A detected no-arg register() is skipped:
+  // the mismatch warning after the loop covers it and names the markup.
+  const adviseDefaultTagUse = (
+    component: ResolvedComponent,
+    resolved: string,
+    from: "config" | "scan",
+  ): void => {
+    const tag = component.tagName;
+    const usedAt = scan?.canonicalTagUses?.get(tag);
+    if (
+      resolved === tag ||
+      usedAt === undefined ||
+      reconciled.defaultRegistered.has(tag)
+    ) {
+      return;
+    }
+    const className = component.declaration.name;
+    reconciliationWarnings.push(
+      from === "config"
+        ? `${tag}: grounded as '<${resolved}>' by the overrides in ${CONFIG_FILENAME}, but your project uses '<${tag}>' (${usedAt}). IntelliSense and AGENTS.md describe '<${resolved}>', so they will not match that markup — use '<${resolved}>' there (with ${className}.register('${resolved}') if your app doesn't call it yet), or change the override to "${tag}": "${tag}" to keep the default tag.`
+        : `${tag}: grounded as '<${resolved}>' from the ${className}.register('${resolved}') in your source, but your project uses '<${tag}>' (${usedAt}). IntelliSense and AGENTS.md describe '<${resolved}>', so they will not match that markup — use '<${resolved}>' there.`,
+    );
+  };
 
   for (const component of components) {
     const tag = component.tagName;
@@ -572,6 +1342,7 @@ export function planTagResolution(
     const fromConfig = configOverrides[tag];
     if (fromConfig !== undefined) {
       resolvedTags.set(tag, fromConfig);
+      adviseDefaultTagUse(component, fromConfig, "config");
       continue;
     }
 
@@ -579,6 +1350,7 @@ export function planTagResolution(
     if (fromScan !== undefined) {
       resolvedTags.set(tag, fromScan);
       persistOverrides[tag] = fromScan; // detected registrations are persisted
+      adviseDefaultTagUse(component, fromScan, "scan");
       continue;
     }
 
@@ -603,9 +1375,28 @@ export function planTagResolution(
       // IntelliSense silently matches nothing. We cannot see auto-registration
       // statically, so advise (never guess): name the exact call that makes the
       // app agree with the grounding.
-      reconciliationWarnings.push(
-        `${tag}: grounded as '<${resolved}>' from the '${effectiveDefault}' prefix, but no register('${resolved}') was found in your source. If ${component.declaration.name} is registered under a different tag (e.g. the default '<${tag}>' from a side-effect import), IntelliSense will not match your markup — call ${component.declaration.name}.register('${resolved}') so your app matches the generated tags.`,
-      );
+      const className = component.declaration.name;
+      const usedAt = scan?.canonicalTagUses?.get(tag);
+      if (usedAt !== undefined) {
+        // Direct evidence: the project's own files use the default tag, so
+        // they already disagree with the generated files, however the
+        // component is loaded.
+        reconciliationWarnings.push(
+          `${tag}: grounded as '<${resolved}>' from the '${effectiveDefault}' prefix, but your project uses '<${tag}>' (${usedAt}) and no register('${resolved}') was found in your source. IntelliSense and AGENTS.md describe '<${resolved}>', so they will not match that markup — call ${className}.register('${resolved}') and use '<${resolved}>', or add "${tag}": "${tag}" to the overrides in ${CONFIG_FILENAME} to keep the default tag.`,
+        );
+      } else if (used === null || used.has(tag)) {
+        // The source imports the component (or usage can't be told).
+        reconciliationWarnings.push(
+          `${tag}: grounded as '<${resolved}>' from the '${effectiveDefault}' prefix, but no register('${resolved}') was found in your source. If ${className} is registered under a different tag (e.g. the default '<${tag}>' from a side-effect import), IntelliSense will not match your markup — call ${className}.register('${resolved}') so your app matches the generated tags.`,
+        );
+      } else {
+        // No import or tag use was seen, so it's most likely unused (most of
+        // auro-formkit, for a team using a few of its fields): nothing at
+        // runtime to mismatch yet. It stays grounded under the prefix, ready if
+        // the project starts using it. It's still listed, quietly, since the
+        // scan can't see every way a component is loaded.
+        uncheckedComponents.push(tag);
+      }
     }
   }
 
@@ -616,8 +1407,15 @@ export function planTagResolution(
   for (const [canonical, className] of reconciled.defaultRegistered) {
     const resolved = resolvedTags.get(canonical);
     if (resolved !== undefined && resolved !== canonical) {
+      // Name where the markup uses the default tag, when it does: that markup
+      // needs '<resolved>' too once the register() call changes.
+      const usedAt = scan?.canonicalTagUses?.get(canonical);
+      const markup =
+        usedAt === undefined
+          ? ""
+          : ` Your project also uses '<${canonical}>' (${usedAt}); change that markup to '<${resolved}>' as well.`;
       reconciliationWarnings.push(
-        `${className}.register() uses the default '<${canonical}>' tag, but this project grounds it as '<${resolved}>'. Update the register() call to '${resolved}' so your app matches AGENTS.md.`,
+        `${className}.register() uses the default '<${canonical}>' tag, but this project grounds it as '<${resolved}>'. Update the register() call to '${resolved}' so your app matches AGENTS.md.${markup}`,
       );
     }
   }
@@ -650,5 +1448,6 @@ export function planTagResolution(
     warnings,
     reconciliationWarnings,
     noPrefixWarnings,
+    uncheckedComponents,
   };
 }

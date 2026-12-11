@@ -9,13 +9,23 @@ import {
   type CemParameter,
   type CemType,
   sourceStem,
+  splitTagDeclarations,
 } from "#scripts/build/frameworkTypes.ts";
 
 /**
  * File holding the JSX, Solid, and Svelte element types. `dist/index.d.ts`
- * re-exports it, so the package's `types` entry brings them in.
+ * re-exports it. Whether it also adds the default tags depends on the
+ * package's root entry; see {@link emitTypeDeclarations}.
  */
 export const FRAMEWORK_TYPES_FILENAME = "custom-element-jsx.d.ts";
+
+/**
+ * Declarations for the package's root entry, `dist/registered.js`, which
+ * registers each element under its default tag. When the root entry's types
+ * point here, this file adds the default tags, so only an app that loads that
+ * entry gets them.
+ */
+export const REGISTERED_TYPES_FILENAME = "registered.d.ts";
 
 /** Base class the generated component classes extend when `lit` is a dependency. */
 const LIT_BASE = { name: "LitElement", module: "lit" };
@@ -68,6 +78,12 @@ export interface EmitTypeDeclarationsResult {
    * were left out. `undefined` when they were written or there are none.
    */
   frameworkTypesError?: string;
+  /**
+   * Whether the default tags are declared only for the root entry, because its
+   * types point at `dist/registered.d.ts`. When `false`, `dist/index.d.ts`
+   * declares them, so the `./class` entry does too.
+   */
+  tagsOnRegisteredEntry: boolean;
 }
 
 /**
@@ -84,6 +100,15 @@ export interface EmitTypeDeclarationsResult {
  * - `dist/index.d.ts`, which re-exports the classes `src/index.js` exports,
  *   plus the framework types. Other exports, such as helper functions, get the
  *   type `any`, and it leaves out an `export *` from a module with no classes.
+ * - `dist/registered.d.ts`, when the root entry (`.`) in `package.json` takes
+ *   its types from it. It re-exports `dist/index.d.ts` and adds each element's
+ *   default tag to the React, Preact, Solid, global JSX, and Svelte element
+ *   maps. `dist/custom-element-jsx.d.ts` then holds only the types, so an app
+ *   that imports `./class` and registers its own tag names gets no default
+ *   tags. When the root entry takes its types from anywhere else, such as
+ *   `dist/index.d.ts`, `dist/custom-element-jsx.d.ts` adds the default tags
+ *   itself, so the root entry keeps them, and `dist/registered.d.ts` isn't
+ *   written.
  *
  * When the manifest is missing or has no classes to declare, it writes nothing.
  *
@@ -109,6 +134,9 @@ export function emitTypeDeclarations({
 }: EmitTypeDeclarationsOptions = {}): EmitTypeDeclarationsResult {
   const repairs: Repairs = { anyTypes: new Map(), droppedMembers: new Set() };
   let files: string[] = [];
+  const outPath = path.resolve(cwd, outDir);
+  const tagsOnRegisteredEntry =
+    rootEntryTypes(cwd) === path.join(outPath, REGISTERED_TYPES_FILENAME);
   const manifestPath = path.resolve(cwd, manifest);
   const manifestFound = fs.existsSync(manifestPath);
   const result = (): EmitTypeDeclarationsResult => ({
@@ -117,6 +145,7 @@ export function emitTypeDeclarations({
     anyTypes: [...new Set(repairs.anyTypes.values())],
     droppedMembers: [...repairs.droppedMembers],
     frameworkTypesError: repairs.frameworkTypesError,
+    tagsOnRegisteredEntry,
   });
 
   if (!manifestFound) {
@@ -135,7 +164,6 @@ export function emitTypeDeclarations({
     repairs.anyTypes.set(`manifest:${entry}`, entry);
 
   const plan = planDeclarations(cem);
-  const outPath = path.resolve(cwd, outDir);
   const base = resolveBase(cwd);
   const frameworkTypes = buildFrameworkTypes(cem);
 
@@ -152,6 +180,7 @@ export function emitTypeDeclarations({
       base,
       repairs,
       repairs.frameworkTypesError === undefined ? frameworkTypes : undefined,
+      tagsOnRegisteredEntry,
     );
     if (repairs.frameworkTypesError !== undefined) {
       // Written by an earlier pass, before the check failed.
@@ -562,6 +591,7 @@ function renderDeclarations(
   base: Base,
   repairs: Repairs,
   frameworkTypes: string | undefined,
+  tagsOnRegisteredEntry: boolean,
 ): Map<string, Rendered> {
   const files = new Map<string, Rendered>();
 
@@ -576,8 +606,21 @@ function renderDeclarations(
     files.set(`${stem}.d.ts`, { text: writer.text, slots: writer.slots });
   }
 
+  const split =
+    frameworkTypes && tagsOnRegisteredEntry
+      ? splitTagDeclarations(frameworkTypes)
+      : undefined;
   if (frameworkTypes) {
-    files.set(FRAMEWORK_TYPES_FILENAME, { text: frameworkTypes, slots: [] });
+    files.set(FRAMEWORK_TYPES_FILENAME, {
+      text: split?.types ?? frameworkTypes,
+      slots: [],
+    });
+  }
+  if (tagsOnRegisteredEntry) {
+    files.set(REGISTERED_TYPES_FILENAME, {
+      text: registeredDeclarations(split),
+      slots: [],
+    });
   }
 
   const lines = plan.indexExports.flatMap(indexExportLines);
@@ -596,6 +639,102 @@ function renderDeclarations(
   });
 
   return files;
+}
+
+/**
+ * Returns the contents of `registered.d.ts`: a re-export of `index.d.ts`, plus,
+ * when there are framework types, the blocks that add the default tags. The
+ * blocks import the types they extend, such as `CustomElements`, from
+ * `custom-element-jsx.d.ts`, which declares them at the top level with no
+ * `export {}`, so even the ones it doesn't mark `export` can be imported.
+ */
+function registeredDeclarations(
+  split: ReturnType<typeof splitTagDeclarations>,
+): string {
+  const lines: string[] = [];
+  if (split && split.referencedTypes.length > 0) {
+    lines.push(
+      `import type { ${split.referencedTypes.join(", ")} } from "./${FRAMEWORK_TYPES_FILENAME.replace(/\.d\.ts$/, ".js")}";`,
+      "",
+    );
+  }
+  lines.push('export * from "./index.js";', "");
+  if (split) {
+    lines.push(
+      "// The default tags, declared only for the entry that registers them.",
+      split.tagDeclarations,
+    );
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Returns the absolute path of the declaration file TypeScript reads for an
+ * import of the package's root entry (`.`), from the project's `package.json`:
+ * the entry's `types` condition, else the `.d.ts` beside its runtime file. With
+ * no `exports` map, it reads the `types` (or `typings`) field, else `main`.
+ * Doesn't check that the file exists, since the build may not have written it
+ * yet. Returns `undefined` when `package.json` can't be read or names no entry.
+ */
+export function rootEntryTypes(cwd: string): string | undefined {
+  let pkg: Record<string, unknown>;
+  try {
+    pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"));
+  } catch {
+    return undefined;
+  }
+  const { exports } = pkg;
+  let target: unknown;
+  if (exports === undefined || exports === null) {
+    target = pkg.types ?? pkg.typings ?? pkg.main;
+  } else if (
+    typeof exports === "object" &&
+    !Array.isArray(exports) &&
+    Object.keys(exports).some((key) => key.startsWith("."))
+  ) {
+    target = (exports as Record<string, unknown>)["."];
+  } else {
+    // `"exports": "./x.js"` or a bare condition object: the root entry only.
+    target = exports;
+  }
+  const file = typesPathForTarget(target);
+  return file ? path.resolve(cwd, file) : undefined;
+}
+
+/** Conditions tried, in order, when an export target has no `types` condition. */
+const RUNTIME_CONDITIONS = ["import", "module", "default", "node", "require"];
+
+/**
+ * Returns the declaration file an `exports` target, or a `types` or `main`
+ * field, points at, relative to the package: a `.d.ts` path as is, else the
+ * `.d.ts` beside the runtime file. Follows the `types` condition first, then
+ * the runtime conditions.
+ */
+function typesPathForTarget(target: unknown, depth = 0): string | undefined {
+  // Real packages nest conditions two or three levels deep.
+  if (depth > 16) return undefined;
+  if (typeof target === "string") {
+    if (target.includes("*")) return undefined;
+    if (/\.d\.[cm]?ts$/.test(target)) return target;
+    return target.replace(/\.([cm]?)[jt]s$/, ".d.$1ts");
+  }
+  if (Array.isArray(target)) {
+    for (const entry of target) {
+      const file = typesPathForTarget(entry, depth + 1);
+      if (file) return file;
+    }
+    return undefined;
+  }
+  if (target && typeof target === "object") {
+    const conditions = target as Record<string, unknown>;
+    for (const key of ["types", ...RUNTIME_CONDITIONS]) {
+      if (key in conditions) {
+        const file = typesPathForTarget(conditions[key], depth + 1);
+        if (file) return file;
+      }
+    }
+  }
+  return undefined;
 }
 
 /** Returns the `index.d.ts` lines for one export of `src/index.js`. */
@@ -895,15 +1034,27 @@ function repair(
       : undefined;
 
     // The framework types come from `generateJsxTypes` as a whole, with
-    // nothing to repair inside them, so leave the file out rather than fail
-    // the build.
-    if (fileName === FRAMEWORK_TYPES_FILENAME) {
-      if (repairedNow.has(fileName)) continue;
+    // nothing to repair inside them, so leave them out rather than fail the
+    // build. `registered.d.ts` holds the part that adds the default tags.
+    if (
+      fileName === FRAMEWORK_TYPES_FILENAME ||
+      fileName === REGISTERED_TYPES_FILENAME
+    ) {
+      if (repairedNow.has(FRAMEWORK_TYPES_FILENAME)) continue;
       if (repairs.frameworkTypesError !== undefined) return false;
-      repairs.frameworkTypesError = formatErrors(
-        errors.filter((candidate) => candidate.file === error.file),
+      const frameworkFiles = new Set(
+        [FRAMEWORK_TYPES_FILENAME, REGISTERED_TYPES_FILENAME].map((name) =>
+          path.join(outPath, name),
+        ),
       );
-      repairedNow.add(fileName);
+      repairs.frameworkTypesError = formatErrors(
+        errors.filter(
+          (candidate) =>
+            candidate.file !== undefined &&
+            frameworkFiles.has(path.resolve(candidate.file.fileName)),
+        ),
+      );
+      repairedNow.add(FRAMEWORK_TYPES_FILENAME);
       continue;
     }
 

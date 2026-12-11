@@ -1,0 +1,724 @@
+{
+  "schemaVersion": "1.0.0",
+  "readme": "",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "src/assets/badges/OneWorld.js",
+      "declarations": [
+        {
+          "kind": "function",
+          "name": "OneWorld"
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "OneWorld",
+          "declaration": {
+            "name": "OneWorld",
+            "module": "src/assets/badges/OneWorld.js"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/auro-tail-group.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "description": "Shows two airline tails together as a pair, either side by side with an overlap or stacked at opposite corners.\n\n**Key capabilities**\n- **Layouts**: Set `layout` to `horizontal` or `diagonal`.\n- **Shared size**: Set `size` to size both tails at once.\n- **Pairs only**: The group supports two tails.\n\n**Example**\n```html\n<auro-tail-group layout=\"horizontal\">\n  <auro-tail tail=\"AS\"></auro-tail>\n  <auro-tail tail=\"HA\"></auro-tail>\n</auro-tail-group>\n```",
+          "name": "AuroTailGroup",
+          "slots": [
+            {
+              "description": "The two `auro-tail` elements to show.",
+              "name": ""
+            }
+          ],
+          "members": [
+            {
+              "kind": "method",
+              "name": "#setDefaults",
+              "privacy": "private"
+            },
+            {
+              "kind": "method",
+              "name": "handleSlotChange",
+              "description": "Handles slot changes by updating the tails.",
+              "privacy": "private"
+            },
+            {
+              "kind": "field",
+              "name": "isAuroTailGroup",
+              "type": {
+                "text": "boolean"
+              },
+              "static": true,
+              "default": "true",
+              "description": "Identifies this element as an auro-tail-group.\nUsed by auro-tail to identify when it's inside an auro-tail-group.",
+              "privacy": "private"
+            },
+            {
+              "kind": "field",
+              "name": "layout",
+              "privacy": "public",
+              "type": {
+                "text": "'horizontal' | 'diagonal'"
+              },
+              "description": "Sets how the two tails sit together. Use `horizontal` (the default) for tails that overlap side by side, or `diagonal` for tails at opposite corners. Borders show only in the `horizontal` layout.",
+              "default": "'horizontal'",
+              "attribute": "layout",
+              "reflects": true
+            },
+            {
+              "kind": "method",
+              "name": "register",
+              "static": true,
+              "parameters": [
+                {
+                  "name": "name",
+                  "default": "\"auro-tail-group\"",
+                  "description": "The tag name to register the element under.",
+                  "optional": true,
+                  "type": {
+                    "text": "string"
+                  }
+                }
+              ],
+              "description": "Registers the element with the browser under a tag name."
+            },
+            {
+              "kind": "field",
+              "name": "runtimeUtils",
+              "privacy": "private",
+              "default": "new AuroLibraryRuntimeUtils()"
+            },
+            {
+              "kind": "field",
+              "name": "size",
+              "privacy": "public",
+              "type": {
+                "text": "'xs' | 'sm' | 'md' | 'lg'"
+              },
+              "description": "Sets the size of every `auro-tail` in the group, from `xs` to `lg`. The group's size replaces any `size` set on the tails, and the group shows nothing at other sizes.",
+              "default": "'lg'",
+              "attribute": "size",
+              "reflects": true
+            },
+            {
+              "kind": "method",
+              "name": "updateChildTails",
+              "description": "Updates the size of child tails to match the group size.",
+              "privacy": "private"
+            }
+          ],
+          "attributes": [
+            {
+              "name": "layout",
+              "type": {
+                "text": "'horizontal' | 'diagonal'"
+              },
+              "description": "Sets how the two tails sit together. Use `horizontal` (the default) for tails that overlap side by side, or `diagonal` for tails at opposite corners. Borders show only in the `horizontal` layout.",
+              "default": "'horizontal'",
+              "fieldName": "layout"
+            },
+            {
+              "name": "size",
+              "type": {
+                "text": "'xs' | 'sm' | 'md' | 'lg'"
+              },
+              "description": "Sets the size of every `auro-tail` in the group, from `xs` to `lg`. The group's size replaces any `size` set on the tails, and the group shows nothing at other sizes.",
+              "default": "'lg'",
+              "fieldName": "size"
+            }
+          ],
+          "superclass": {
+            "name": "LitElement",
+            "package": "lit"
+          },
+          "tagName": "auro-tail-group",
+          "customElement": true,
+          "summary": "A pair of airline tails in a horizontal or diagonal layout."
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "AuroTailGroup",
+          "declaration": {
+            "name": "AuroTailGroup",
+            "module": "src/auro-tail-group.js"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/auro-tail.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "description": "Displays an Alaska, Hawaiian, or partner airline tail graphic, so every airline looks the same across Alaska applications.\n\n**Key capabilities**\n- **Airline tails**: Set `tail` to a tail code such as `AS`, `HA`, or `PR` to choose the airline.\n- **Sizes**: Set `size` from `xs` to `2xl` to fit the layout.\n- **Badges**: Set `badge=\"oneworld\"` to add the OneWorld Alliance badge at `md` and larger sizes.\n- **Links**: Set `href` to make the tail and its label a link at `md` and larger sizes.\n- **Outline**: Set `variant=\"outline\"` to outline partner airline tails.\n- **Borders**: Set `--ds-auro-tail-border-width` and `--ds-auro-tail-border-color` to add a border ring.\n\n**Example**\n```html\n<auro-tail tail=\"AS\"></auro-tail>\n```",
+          "name": "AuroTail",
+          "cssProperties": [
+            {
+              "description": "Width of the border ring around the tail. Groups in `horizontal` layout set it themselves, and `diagonal` groups remove it.",
+              "name": "--ds-auro-tail-border-width"
+            },
+            {
+              "description": "Color of the border ring around the tail. Set it on an `auro-tail-group` to color the borders of both tails in `horizontal` layout.",
+              "name": "--ds-auro-tail-border-color"
+            }
+          ],
+          "cssParts": [
+            {
+              "description": "The circular element that holds the tail graphic.",
+              "name": "container"
+            }
+          ],
+          "slots": [
+            {
+              "description": "Text label shown below the tail when `href` is set. Defaults to \"Airline\". Shows only at sizes `md` through `2xl`, and never inside an `auro-tail-group`.",
+              "name": ""
+            }
+          ],
+          "members": [
+            {
+              "kind": "field",
+              "name": "_carrierType",
+              "type": {
+                "text": "string"
+              },
+              "description": "Determines the carrier type based on tail code. Valid values: `aag`, `oa`.\nUsed internally for styling.",
+              "privacy": "private",
+              "default": "'oa'"
+            },
+            {
+              "kind": "method",
+              "name": "_findParentGroup",
+              "description": "Finds the parent tail group element.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "HTMLElement|null"
+                }
+              }
+            },
+            {
+              "kind": "method",
+              "name": "#setDefaults",
+              "privacy": "private"
+            },
+            {
+              "kind": "field",
+              "name": "badge",
+              "privacy": "public",
+              "type": {
+                "text": "string"
+              },
+              "description": "Sets the badge to show on the tail, such as `oneworld` for the OneWorld Alliance badge. Shows only at sizes `md` through `2xl`, and never inside an `auro-tail-group`.",
+              "attribute": "badge",
+              "relevantWhen": "size !== \"xs' && size !== 'sm\""
+            },
+            {
+              "kind": "field",
+              "name": "badgeConfig",
+              "description": "Gets the badge config when the tail can show a badge.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "BadgeConfig | undefined"
+                }
+              },
+              "readonly": true
+            },
+            {
+              "kind": "field",
+              "name": "carrierType",
+              "description": "Gets the carrier type based on the current tail code. Returns `aag` or `oa`.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "string"
+                }
+              },
+              "readonly": true
+            },
+            {
+              "kind": "field",
+              "name": "href",
+              "privacy": "public",
+              "type": {
+                "text": "string"
+              },
+              "description": "Sets the URL the tail and its label link to, such as `https://www.alaskaair.com/` (the link's `href`). Applies only at sizes `md` through `2xl`, and never inside an `auro-tail-group`.",
+              "attribute": "href",
+              "relevantWhen": "size !== \"xs' && size !== 'sm\""
+            },
+            {
+              "kind": "field",
+              "name": "hyperlinkTag",
+              "privacy": "private"
+            },
+            {
+              "kind": "field",
+              "name": "iconTag",
+              "privacy": "private"
+            },
+            {
+              "kind": "field",
+              "name": "isAuroTail",
+              "type": {
+                "text": "boolean"
+              },
+              "static": true,
+              "default": "true",
+              "description": "Identifies this element as an auro-tail.\nUsed by auro-tail-group to identify valid child elements.",
+              "privacy": "private"
+            },
+            {
+              "kind": "field",
+              "name": "isInDiagonalGroup",
+              "description": "Checks whether this tail is in a diagonal group layout.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "boolean"
+                }
+              },
+              "readonly": true
+            },
+            {
+              "kind": "field",
+              "name": "isInGroup",
+              "description": "Checks whether this tail is inside an `auro-tail-group` element.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "boolean"
+                }
+              },
+              "readonly": true
+            },
+            {
+              "kind": "field",
+              "name": "isInHorizontalGroup",
+              "description": "Checks whether this tail is in a horizontal group layout.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "boolean"
+                }
+              },
+              "readonly": true
+            },
+            {
+              "kind": "field",
+              "name": "labelTypeClass",
+              "description": "Gets the CSS type class that matches the tail size.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "string"
+                }
+              },
+              "readonly": true
+            },
+            {
+              "kind": "method",
+              "name": "register",
+              "static": true,
+              "parameters": [
+                {
+                  "name": "name",
+                  "default": "\"auro-tail\"",
+                  "description": "The tag name to register the element under.",
+                  "optional": true,
+                  "type": {
+                    "text": "string"
+                  }
+                }
+              ],
+              "description": "Registers the element with the browser under a tag name."
+            },
+            {
+              "kind": "field",
+              "name": "runtimeUtils",
+              "privacy": "private",
+              "default": "new AuroLibraryRuntimeUtils()"
+            },
+            {
+              "kind": "field",
+              "name": "shouldShowLink",
+              "description": "Checks whether the tail should display as a clickable link.",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "boolean"
+                }
+              },
+              "readonly": true
+            },
+            {
+              "kind": "field",
+              "name": "size",
+              "privacy": "public",
+              "type": {
+                "text": "'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl'"
+              },
+              "description": "Sets the tail's size, from `xs` for the smallest to `2xl` for the largest. Use `md` or larger to show an `href` link or a `badge`. Inside an `auro-tail-group`, the group's `size` replaces this value.",
+              "default": "'lg'",
+              "attribute": "size",
+              "reflects": true
+            },
+            {
+              "kind": "field",
+              "name": "tail",
+              "privacy": "public",
+              "type": {
+                "text": "string"
+              },
+              "description": "Sets the airline whose tail shows, using a tail code from `auro-icon` such as `AS`, `HA`, or `PR`. Shows a default tail when the code is missing or not recognized. Codes aren't case sensitive.",
+              "attribute": "tail"
+            },
+            {
+              "kind": "field",
+              "name": "variant",
+              "privacy": "public",
+              "type": {
+                "text": "'outline'"
+              },
+              "description": "Sets the tail's visual style. Use `outline` to outline partner airline tails. Alaska and Hawaiian tails (`AS` and `HA`) never show an outline.",
+              "attribute": "variant",
+              "reflects": true
+            }
+          ],
+          "attributes": [
+            {
+              "name": "badge",
+              "type": {
+                "text": "string"
+              },
+              "description": "Sets the badge to show on the tail, such as `oneworld` for the OneWorld Alliance badge. Shows only at sizes `md` through `2xl`, and never inside an `auro-tail-group`.",
+              "fieldName": "badge",
+              "relevantWhen": "size !== \"xs' && size !== 'sm\""
+            },
+            {
+              "name": "href",
+              "type": {
+                "text": "string"
+              },
+              "description": "Sets the URL the tail and its label link to, such as `https://www.alaskaair.com/` (the link's `href`). Applies only at sizes `md` through `2xl`, and never inside an `auro-tail-group`.",
+              "fieldName": "href",
+              "relevantWhen": "size !== \"xs' && size !== 'sm\""
+            },
+            {
+              "name": "size",
+              "type": {
+                "text": "'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl'"
+              },
+              "description": "Sets the tail's size, from `xs` for the smallest to `2xl` for the largest. Use `md` or larger to show an `href` link or a `badge`. Inside an `auro-tail-group`, the group's `size` replaces this value.",
+              "default": "'lg'",
+              "fieldName": "size"
+            },
+            {
+              "name": "tail",
+              "type": {
+                "text": "string"
+              },
+              "description": "Sets the airline whose tail shows, using a tail code from `auro-icon` such as `AS`, `HA`, or `PR`. Shows a default tail when the code is missing or not recognized. Codes aren't case sensitive.",
+              "fieldName": "tail"
+            },
+            {
+              "name": "variant",
+              "type": {
+                "text": "'outline'"
+              },
+              "description": "Sets the tail's visual style. Use `outline` to outline partner airline tails. Alaska and Hawaiian tails (`AS` and `HA`) never show an outline.",
+              "fieldName": "variant"
+            }
+          ],
+          "superclass": {
+            "name": "LitElement",
+            "package": "lit"
+          },
+          "tagName": "auro-tail",
+          "customElement": true,
+          "summary": "An airline tail graphic with sizes, links, badges, and grouped layouts for Alaska, Hawaiian, and partner carriers."
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "AuroTail",
+          "declaration": {
+            "name": "AuroTail",
+            "module": "src/auro-tail.js"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/constants.js",
+      "declarations": [
+        {
+          "kind": "variable",
+          "name": "ARIA_LABELS",
+          "type": {
+            "text": "object"
+          },
+          "default": "{ tailLivery: 'Tail livery', tailLiveryWithBadge: 'Tail livery, {badgeAlt} member' }"
+        },
+        {
+          "kind": "variable",
+          "name": "BADGE_LOGOS",
+          "type": {
+            "text": "object"
+          },
+          "default": "{ oneworld: { icon: OneWorld, alt: 'OneWorld Alliance', }, }"
+        },
+        {
+          "kind": "variable",
+          "name": "BADGES_SIZES",
+          "type": {
+            "text": "array"
+          },
+          "default": "['md', 'lg', 'xl', '2xl']"
+        },
+        {
+          "kind": "variable",
+          "name": "DEFAULT_AIRLINE_NAME",
+          "type": {
+            "text": "string"
+          },
+          "default": "'Airline'"
+        },
+        {
+          "kind": "variable",
+          "name": "GROUPS_SIZES",
+          "type": {
+            "text": "array"
+          },
+          "default": "['xs', 'sm', 'md', 'lg']"
+        },
+        {
+          "kind": "variable",
+          "name": "LINKS_SIZES",
+          "type": {
+            "text": "array"
+          },
+          "default": "['md', 'lg', 'xl', '2xl']"
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "ARIA_LABELS",
+          "declaration": {
+            "name": "ARIA_LABELS",
+            "module": "src/constants.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "BADGE_LOGOS",
+          "declaration": {
+            "name": "BADGE_LOGOS",
+            "module": "src/constants.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "BADGES_SIZES",
+          "declaration": {
+            "name": "BADGES_SIZES",
+            "module": "src/constants.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "DEFAULT_AIRLINE_NAME",
+          "declaration": {
+            "name": "DEFAULT_AIRLINE_NAME",
+            "module": "src/constants.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "GROUPS_SIZES",
+          "declaration": {
+            "name": "GROUPS_SIZES",
+            "module": "src/constants.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "LINKS_SIZES",
+          "declaration": {
+            "name": "LINKS_SIZES",
+            "module": "src/constants.js"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/hyperlinkVersion.js",
+      "declarations": [],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "default",
+          "declaration": {
+            "name": "8.0.8",
+            "module": "src/hyperlinkVersion.js"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/iconVersion.js",
+      "declarations": [],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "default",
+          "declaration": {
+            "name": "9.2.2",
+            "module": "src/iconVersion.js"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/index.js",
+      "declarations": [],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "AuroTail",
+          "declaration": {
+            "name": "AuroTail",
+            "module": "src/index.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "AuroTailGroup",
+          "declaration": {
+            "name": "AuroTailGroup",
+            "module": "src/index.js"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/registered.js",
+      "declarations": [],
+      "exports": []
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/utils.js",
+      "declarations": [
+        {
+          "kind": "function",
+          "name": "i18nTemplate",
+          "parameters": [
+            {
+              "name": "template",
+              "description": "The template string with placeholders.",
+              "type": {
+                "text": "string"
+              }
+            },
+            {
+              "name": "values",
+              "default": "{}",
+              "description": "The key-value pairs to use for replacement.",
+              "type": {
+                "text": "Record<string, string>"
+              }
+            }
+          ],
+          "description": "Replaces `{key}` placeholders in a template string with the provided values, for internationalization (i18n).",
+          "return": {
+            "type": {
+              "text": "string"
+            }
+          }
+        },
+        {
+          "kind": "function",
+          "name": "isAuroTailElement",
+          "parameters": [
+            {
+              "name": "element",
+              "description": "The element to check.",
+              "type": {
+                "text": "Element"
+              }
+            }
+          ],
+          "description": "Checks whether an element is an `AuroTail`.",
+          "return": {
+            "type": {
+              "text": "boolean"
+            }
+          }
+        },
+        {
+          "kind": "function",
+          "name": "isAuroTailGroupElement",
+          "parameters": [
+            {
+              "name": "element",
+              "description": "The element to check.",
+              "type": {
+                "text": "HTMLElement"
+              }
+            }
+          ],
+          "description": "Checks whether an element is an `AuroTailGroup`.",
+          "return": {
+            "type": {
+              "text": "boolean"
+            }
+          }
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "i18nTemplate",
+          "declaration": {
+            "name": "i18nTemplate",
+            "module": "src/utils.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "isAuroTailElement",
+          "declaration": {
+            "name": "isAuroTailElement",
+            "module": "src/utils.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "isAuroTailGroupElement",
+          "declaration": {
+            "name": "isAuroTailGroupElement",
+            "module": "src/utils.js"
+          }
+        }
+      ]
+    }
+  ],
+  "package": "@aurodesignsystem/auro-tail@2.0.2"
+}

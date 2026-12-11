@@ -204,8 +204,10 @@ export function resolvedTagFor(
 
 /**
  * A map from each component's class name to the module specifier it should be
- * imported from — the component's `importPath` (package root for a standalone,
- * subpath export for a monorepo component). The JSX and Svelte tools take a
+ * imported from — the component's `importPath`: the package `exports` entry that
+ * exports its class (such as `@aurodesignsystem/auro-icon/class`), or, when no
+ * entry does, the package root for a standalone package and `<pkg>/<tag>` for a
+ * multi-component one. The JSX and Svelte tools take a
  * `componentTypePath` callback keyed by class name; this feeds it so the emitted
  * `import type { AuroButton } from "…"` points at the installed package, not the
  * CEM's internal `src/auro-button.js` path.
@@ -217,9 +219,10 @@ export function importPathsByClass(
 }
 
 /**
- * The names each component import path can really supply: the names its
- * declaring module exports ({@link ResolvedComponent.moduleExports}), or just the
- * component class when the module is unknown. The input to
+ * The names each component import path is taken to supply
+ * ({@link ResolvedComponent.moduleExports}): the matching entry point's declared
+ * exports, else the declaring module's `js` exports, or just the component class
+ * when neither is known. The input to
  * {@link dropUnexportedImports}.
  */
 export function exportedNamesByImportPath(
@@ -636,8 +639,18 @@ export function injectGlobalAttributes(
  *   signature typed `any` accepts interfaces.
  * - `popover`: the empty-string form (`popover=""`) is valid HTML.
  * - `popovertarget`: takes the ID of the popover element, not a placement.
+ * - `BaseProps<T extends HTMLElement>`: `T` is the component class, imported
+ *   from the package. When the package's declarations don't resolve its base
+ *   class (some `auro-formkit` builds point at modules they don't ship), the
+ *   class no longer extends `HTMLElement`, and every element using it failed the
+ *   constraint (`TS2740`) in this file. `T` only types `ref`, which already
+ *   accepts `HTMLElement`, so the constraint is dropped.
  */
 const JSX_BASE_PROP_FIXES: readonly { from: string; to: string }[] = [
+  {
+    from: "type BaseProps<T extends HTMLElement> = {\n",
+    to: "type BaseProps<T> = {\n",
+  },
   {
     from: "  ref?: T | ((e: T) => void);\n",
     to: "  ref?: T | ((e: T) => void) | { current: T | null } | { current: HTMLElement | null } | { value: Element | undefined } | null;\n",
@@ -803,19 +816,106 @@ type Loose<T> = { [K in keyof T]?: T[K] | null | undefined };
 `;
 
 /**
- * The native event handlers of `BaseEvents` with each one replaced by a
- * framework's own type for the same name. `D` is that framework's attribute
- * interface (React's `DOMAttributes<HTMLElement>`): `onClick` becomes
- * `MouseEventHandler`, `onChange` becomes `FormEventHandler`, and so on. A
- * handler `D` does not declare keeps its native type. When `D` is `any` (the
- * framework is not installed) every handler keeps its native type. It takes `D`
- * as a type parameter so the file itself never names a framework.
+ * The event types for a framework whose attribute interface is `D` (React's
+ * `ReactAttributes`, see {@link REACT_ATTRIBUTES_TYPE}). It takes `D` as a type
+ * parameter so the file itself never names a framework; when `D` is `any` (the
+ * framework is not installed) everything falls back to the native handlers.
+ *
+ * - `UnfiredHandlers`: the handlers of React's non-delegated events, which React
+ *   never calls on a custom element (see below).
+ * - `React18UnfiredHandlers<D>`: `onChange` and `onChangeCapture` when `D` is
+ *   React 18's.
+ * - `HandlersOf<D>`: every `on*` handler `D` declares, except those.
+ * - `UnfiredCaptures<D>`: the `Capture` forms of `UnfiredHandlers`, which do run.
+ * - `EventsFrom<D>`: those handlers with `D`'s own types (`onClick` becomes
+ *   `MouseEventHandler`, and so on), plus the native `BaseEvents` handlers `D`
+ *   does not declare. Every handler `D` declares is kept, not only those in the
+ *   tool's `BaseEvents` list, which lacks some (`onPointerDown`).
+ * - `CustomElementsFrom<D>`: the element map with those events.
+ *
+ * React listens for most events once, at the root, and calls every matching
+ * handler as the event bubbles there. It does not delegate the events in
+ * `UnfiredHandlers` (`toggle`, `cancel`, `close`, `load`, `error`, `invalid`, and
+ * the media events). It listens for those only on the built-in elements that
+ * fire them (`<details>`, `<dialog>`, `<img>`, `<video>`, form controls), so on a
+ * custom element their handler never runs, in React 18 or 19. Accepting
+ * `onToggle` there would hide a dead prop, so it is a type error. `onScroll` and
+ * `onScrollEnd` are not in the list, since React listens for them on any
+ * element.
+ *
+ * The `Capture` forms (`onToggleCapture`) do run: React adds a capture-phase
+ * root listener for every event it supports, delegated or not. React's types
+ * declare only some of them (`onLoadCapture`, but no `onToggleCapture` in 18 or
+ * 19), so `UnfiredCaptures<D>` adds the rest, typed like the bubble handler where
+ * `D` declares it (React 19's `onToggle`), else like `onLoad`.
+ *
+ * React 18 also never calls `onChange` or `onChangeCapture` on a custom element:
+ * its change plugin handles custom elements only behind
+ * `enableCustomElementPropertySupport`, which is off in 18. React 19 calls both.
+ * The types tell the versions apart: only React 19's `DOMAttributes` declares
+ * `onToggle`. Checked in React 18.3 and 19.3.
+ *
+ * A component event also keeps its own lowercase prop (`ontoggle`, typed with
+ * the event's detail): React 19 adds it as a listener on a custom element, while
+ * React 18 drops it.
  */
 const EVENTS_FROM_TYPE = `/**
- * \`BaseEvents\` with each handler replaced by the framework's own type for the
- * same name, where \`D\` declares it; unchanged when \`D\` is \`any\`.
+ * Handlers React declares but never calls on a custom element: it listens for
+ * these events only on the built-in elements that fire them (\`<details>\`,
+ * \`<dialog>\`, \`<img>\`, \`<video>\`, form controls). Their \`Capture\` forms do
+ * run (see \`UnfiredCaptures\`). For a component event such as \`toggle\`, use
+ * \`onToggleCapture\` (React 18 and 19) or the component's lowercase prop
+ * (\`ontoggle\`, React 19).
  */
-type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, Extract<keyof BaseEvents, keyof D>> & Omit<BaseEvents, keyof D>;
+type UnfiredHandlers = "onAbort" | "onBeforeToggle" | "onCancel" | "onCanPlay" | "onCanPlayThrough" | "onClose" | "onDurationChange" | "onEmptied" | "onEncrypted" | "onEnded" | "onError" | "onInvalid" | "onLoad" | "onLoadedData" | "onLoadedMetadata" | "onLoadStart" | "onPause" | "onPlay" | "onPlaying" | "onProgress" | "onRateChange" | "onResize" | "onSeeked" | "onSeeking" | "onStalled" | "onSuspend" | "onTimeUpdate" | "onToggle" | "onVolumeChange" | "onWaiting";
+
+/**
+ * \`onChange\` and \`onChangeCapture\` when \`D\` is React 18's: React 18 never calls
+ * them on a custom element, and React 19 does. Only React 19's \`DOMAttributes\`
+ * declares \`onToggle\`.
+ */
+type React18UnfiredHandlers<D> = "onToggle" extends keyof D ? never : "onChange" | "onChangeCapture";
+
+/**
+ * The \`on*\` handler names \`D\` declares, except \`UnfiredHandlers\` and
+ * \`React18UnfiredHandlers<D>\`; none when \`D\` is \`any\`.
+ */
+type HandlersOf<D> = 0 extends 1 & D ? never : Exclude<Extract<keyof D, \`on\${string}\`>, UnfiredHandlers | React18UnfiredHandlers<D>>;
+
+/**
+ * The \`Capture\` forms of \`UnfiredHandlers\`, which React calls on a custom element
+ * through its capture-phase root listener. React's types declare only some
+ * (\`onLoadCapture\`), so each is typed like its bubble handler where \`D\` declares
+ * one, else like \`onLoad\`.
+ */
+type UnfiredCaptures<D> = { [K in UnfiredHandlers as \`\${K}Capture\`]?: K extends keyof D ? D[K] : D extends { onLoad?: infer H } ? H : never };
+
+/**
+ * Every handler in \`HandlersOf<D>\`, with \`D\`'s own type, the \`UnfiredCaptures<D>\`
+ * \`D\` does not declare, and the \`BaseEvents\` handlers \`D\` does not declare; just
+ * \`BaseEvents\` when \`D\` is \`any\`.
+ */
+type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D | UnfiredHandlers>;
+
+/**
+ * The element map with \`D\`'s handlers. A component's own event props
+ * (\`ontoggle\`) are kept.
+ */
+type CustomElementsFrom<D> = CustomElementsOf<EventsFrom<D>>;
+
+`;
+
+/**
+ * React's attribute interface for the handlers the React modules take: only its
+ * `on*` members are used (see {@link EVENTS_FROM_TYPE}). Declared once, behind
+ * the same ignore directive as the React modules, and `any` (so the native
+ * handlers) where React is not installed.
+ */
+const REACT_ATTRIBUTES_TYPE = `/**
+ * React's event handler attributes.
+ */
+// @ts-ignore -- React's types exist only in a React project
+type ReactAttributes = import("react").DOMAttributes<HTMLElement>;
 
 `;
 
@@ -824,16 +924,18 @@ type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, Extract<keyof BaseEv
  * custom element receives a synthetic `React.MouseEvent`, not a native
  * `MouseEvent`, so a handler annotated `(e: React.MouseEvent) => …` is the right
  * code, and the shared native-event types rejected it. The three React modules
- * the tool augments therefore use `CustomElementsOf<EventsFrom<DOMAttributes>>`
- * (React's own handler types) while every other framework keeps
+ * the tool augments therefore use `CustomElementsFrom<ReactAttributes>` (React's
+ * own handler types, see {@link REACT_ATTRIBUTES_TYPE}) while every other framework keeps
  * `CustomElements`, which is `CustomElementsOf<BaseEvents>`. The global `JSX`
  * block gets the same type: React 18's `JSX.IntrinsicElements` also extends the
  * global one, and two bases that type the same tag differently are an error
  * ("cannot simultaneously extend").
  *
- * `import("react")` is only resolvable in a React project. The `@ts-expect-error`
- * keeps the file type-checking everywhere else (the component build checks its
- * output without React installed), where the types simply fall back to `any`.
+ * `import("react")` is only resolvable in a React project. The ignore directive
+ * on each such line keeps the file type-checking everywhere else (the component
+ * build checks its output without React installed), where the types simply fall
+ * back to `any`. It is not an expect-error directive, which would itself fail in
+ * a React project, where the import resolves.
  */
 const REACT_MODULES_EXTENDS =
   /(declare (?:module '(?:react|react\/jsx-runtime|react\/jsx-dev-runtime)'|global) \{\n\s*namespace JSX \{\n)(\s*)interface IntrinsicElements extends CustomElements \{\}/g;
@@ -926,10 +1028,12 @@ function declareAddedGlobals(
  *    that also accepts `null` and an explicit `undefined` ({@link LOOSE_TYPE}).
  * 4. Make the element map generic over its event types, and point the React
  *    modules at React's own handler types ({@link REACT_MODULES_EXTENDS}).
+ * 5. Add the tags to `solid-js/jsx-runtime` too ({@link addSolidJsxRuntime}),
+ *    so Solid finds them with no setup in the app.
  *
  * Throws when an expected line, the `BaseProps` block, the expected
  * `Partial<…>` element types, the `CustomElements` / `CustomElementsSolidJs` maps,
- * or the React and global `JSX` module augmentations are missing, for the same reason as
+ * or the React, Solid and global `JSX` module augmentations are missing, for the same reason as
  * {@link injectGlobalAttributes}: a silent no-op would ship types that reject
  * valid markup.
  *
@@ -957,18 +1061,55 @@ export function adaptJsxBaseProps(contents: string): string {
   }
 
   result = parameterizeEventTypes(result);
+  result = addSolidJsxRuntime(result);
 
   const open = BASE_PROPS_OPEN.exec(result);
   if (!open) {
     throw baseDrift("JSX", "a recognizable `type BaseProps = { … }` block");
   }
-  return `${result.slice(0, open.index)}${LOOSE_TYPE}${EVENTS_FROM_TYPE}${result.slice(open.index)}`;
+  return `${result.slice(0, open.index)}${LOOSE_TYPE}${EVENTS_FROM_TYPE}${REACT_ATTRIBUTES_TYPE}${result.slice(open.index)}`;
+}
+
+/** The tool's `solid-js` augmentation, through the line that closes it. */
+const SOLID_MODULE_BLOCK =
+  /^declare module ["']solid-js["'] \{\n[\s\S]*?^\}\n/mu;
+
+/**
+ * Solid type-checks TSX against the `JSX` namespace in `solid-js/jsx-runtime`
+ * (its `types/jsx.d.ts`). The tool only augments `solid-js`, which re-exports
+ * that namespace rather than declaring it, so the tags never reach it and every
+ * Auro tag is an unknown element until the app adds this block itself.
+ */
+const SOLID_JSX_RUNTIME_BLOCK = `
+declare module "solid-js/jsx-runtime" {
+  namespace JSX {
+    interface IntrinsicElements extends CustomElementsSolidJs {}
+  }
+}
+`;
+
+/**
+ * Add {@link SOLID_JSX_RUNTIME_BLOCK} after the tool's `solid-js` augmentation.
+ * Left as is when the tool already augments `solid-js/jsx-runtime`; throws when
+ * it emits no `solid-js` augmentation to follow.
+ */
+function addSolidJsxRuntime(contents: string): string {
+  if (/^declare module ["']solid-js\/jsx-runtime["']/mu.test(contents)) {
+    return contents;
+  }
+  const block = SOLID_MODULE_BLOCK.exec(contents);
+  if (!block) {
+    throw baseDrift("JSX", "the `solid-js` module augmentation");
+  }
+  const end = block.index + block[0].length;
+  return `${contents.slice(0, end)}${SOLID_JSX_RUNTIME_BLOCK}${contents.slice(end)}`;
 }
 
 /**
  * Make the tool's `CustomElements` map generic over the event types
  * (`CustomElementsOf<E>`, with `CustomElements = CustomElementsOf<BaseEvents>`)
- * and make the three React modules extend it with React's own handler types. A
+ * and make the three React modules extend it with React's own handler types
+ * (`CustomElementsFrom<ReactAttributes>`, see {@link EVENTS_FROM_TYPE}). A
  * package whose elements have no tag names has an empty map, which is valid.
  * `CustomElementsSolidJs` and every other framework are unchanged.
  */
@@ -1007,7 +1148,7 @@ function parameterizeEventTypes(contents: string): string {
     REACT_MODULES_EXTENDS,
     (_match, head: string, indent: string) => {
       reactModules += 1;
-      return `${head}${indent}// @ts-ignore -- React's types exist only in a React project\n${indent}interface IntrinsicElements extends CustomElementsOf<EventsFrom<import("react").DOMAttributes<HTMLElement>>> {}`;
+      return `${head}${indent}// @ts-ignore -- React's types exist only in a React project\n${indent}interface IntrinsicElements extends CustomElementsFrom<ReactAttributes> {}`;
     },
   );
   if (reactModules !== 4) {

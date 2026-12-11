@@ -1,0 +1,92 @@
+{
+  "//": [
+    "================================================================================",
+    "# To work within the development environment, run the following tasks",
+    "  1. $ npm run dev",
+    "  2. Go to http://localhost:8000",
+    "================================================================================"
+  ],
+  "name": "@aurodesignsystem/auro-icon",
+  "version": "9.2.3",
+  "description": "auro-icon HTML custom element",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AlaskaAirlines/auro-icon"
+  },
+  "type": "module",
+  "main": "dist/registered.js",
+  "types": "dist/index.d.ts",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "lit": "^3.3.3"
+  },
+  "devDependencies": {
+    "@alaskaairux/icons": "^5.32.0",
+    "@aurodesignsystem/auro-cli": "^5.7.2",
+    "@aurodesignsystem/auro-config": "^1.3.2",
+    "@aurodesignsystem/auro-library": "^5.14.4",
+    "@aurodesignsystem/design-tokens": "^9.5.0",
+    "@aurodesignsystem/webcorestylesheets": "^13.0.0",
+    "husky": "^9.1.7",
+    "sinon": "^22.1.0"
+  },
+  "browserslist": [
+    "last 2 Chrome versions",
+    "last 2 iOS major versions",
+    "last 2 Firefox versions",
+    "last 2 Edge versions",
+    "last 2 Safari major versions"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "keywords": [
+    "alaska airlines",
+    "auro",
+    "design system",
+    "web components"
+  ],
+  "scripts": {
+    "build": "auro build && npm run cem:check",
+    "cem:check": "auro cem-check --strict",
+    "dev": "auro dev -w -s",
+    "dev:open": "auro dev -w -s --open",
+    "lint": "biome check --no-errors-on-unmatched && stylelint \"./src/**/*.scss\"",
+    "lint:fix": "biome check --fix --no-errors-on-unmatched && stylelint \"./src/**/*.scss\" --fix",
+    "test": "auro test",
+    "test:watch": "auro test --watch",
+    "prepare": "husky",
+    "test:coverage": "auro test --coverage-report --open"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    "./readme.md": "./README.md",
+    ".": {
+      "module": "./dist/registered.js",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/registered.js"
+    },
+    "./demo/*.md": "./demo/*.md",
+    "./demo/*.js": "./demo/*.min.js",
+    "./class": {
+      "module": "./dist/index.js",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./custom-elements.json": "./custom-elements.json"
+  },
+  "files": [
+    "dist/**/*",
+    "demo/**/*",
+    "CHANGELOG.md",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "custom-elements.json"
+  ],
+  "customElements": "custom-elements.json"
+}

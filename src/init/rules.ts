@@ -27,9 +27,11 @@ name.
 2. **Import and register each component before use.** Each component ships its
    own import, and this project registers components under custom tags. The exact
    \`import\` + \`register(...)\` snippet for each component is shown in its section
-   below. \`auro-formkit\` has no root export — always import the specific
-   sub-component via its subpath export (e.g.
-   \`@aurodesignsystem/auro-formkit/auro-input\`).
+   below. Import each class from the path that snippet shows, as written: it is
+   an entry the package exports (e.g.
+   \`@aurodesignsystem/auro-formkit/auro-input/class\`). \`auro-formkit\` has no
+   root export, and a related element such as \`auro-checkbox-group\` shares its
+   parent's path.
 
 3. **Attributes in markup, camelCase properties in JS.** The same field is a
    kebab-case attribute in HTML and a camelCase property in JavaScript.

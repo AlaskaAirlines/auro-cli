@@ -3,14 +3,7 @@
  * only picks up `*.test.ts`), so it can be imported freely.
  */
 
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -88,22 +81,49 @@ export function forceInteractive(t: TestContext): void {
   });
 }
 
-/** Create a fresh temp directory to act as a fake project cwd, auto-removed. */
-export async function tempCwd(t: TestContext): Promise<string> {
-  const dir = await mkdtemp(path.join(tmpdir(), "auro-cli-test-"));
-  // Best-effort cleanup. On Windows a spawned child (the CLI subprocess whose
-  // cwd is this dir, or the pinned `tsc` the cem-check smoke runs) can hold a
-  // lock past the retry window, so removal throws EBUSY. Deleting a throwaway
-  // OS temp dir must never fail the suite — retry, then swallow: the OS reclaims
-  // %TEMP% regardless. (Mirrors the advisory, non-throwing gitignore module.)
-  t.after(() =>
-    rm(dir, {
+/**
+ * Remove a test's temp directory, failing loudly if it can't be removed.
+ *
+ * On Windows a spawned child (the CLI subprocess whose cwd is this dir, or the
+ * pinned `tsc` the cem-check smoke runs) can still hold a handle for a moment
+ * after it exits, so removal retries briefly. Node backs off linearly
+ * (`retryDelay * attempt`): 5 retries at 200 ms wait at most about 3 s per
+ * entry. That covers a short-lived lock, while a real stall (for example, the
+ * process's cwd still inside the dir) fails the test in seconds instead of
+ * retrying silently for minutes.
+ *
+ * @param remove - The removal function; tests stub it.
+ */
+export async function removeTempDir(
+  dir: string,
+  remove: typeof rm = rm,
+): Promise<void> {
+  try {
+    await remove(dir, {
       recursive: true,
       force: true,
-      maxRetries: 10,
-      retryDelay: 100,
-    }).catch(() => {}),
-  );
+      maxRetries: 5,
+      retryDelay: 200,
+    });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "unknown error";
+    throw new Error(`Couldn't remove the test temp dir ${dir} (${code})`, {
+      cause: error,
+    });
+  }
+}
+
+/** Create a fresh temp directory to act as a fake project cwd, auto-removed. */
+export async function tempCwd(t: TestContext): Promise<string> {
+  const originalCwd = process.cwd();
+  const dir = await mkdtemp(path.join(tmpdir(), "auro-cli-test-"));
+  t.after(() => {
+    // Windows can't remove a directory the process's cwd is in (EBUSY), and
+    // `t.after` hooks run in registration order, so this runs before a test's
+    // own "restore the cwd" hook. Restore it first, or every retry fails.
+    process.chdir(originalCwd);
+    return removeTempDir(dir);
+  });
   return dir;
 }
 
@@ -143,13 +163,13 @@ const FIXTURE_PACKAGES = fileURLToPath(
 /**
  * Copy a vendored **real** Auro package fixture into `<cwd>/node_modules/<pkg>`,
  * mirroring a genuine local install. Unlike {@link installLocalPackage} (which
- * synthesises a minimal manifest), this stages the real published `package.json`
- * and its full custom-elements.json from `test/fixtures/packages/<name>/`, so
- * detection/resolution run against the exact shapes shipped on npm — offline and
- * deterministic. `name` is the fixture directory (e.g. `auro-button`,
- * `auro-formkit`); the destination package is taken from the fixture's own
- * `package.json` `name`, and the manifest is copied to the path its
- * `customElements` field points at.
+ * synthesises a minimal manifest), this stages the real published files from
+ * `test/fixtures/packages/<name>/` — its `package.json`, its full
+ * custom-elements.json, and the type declarations its `exports` entries point
+ * at — so detection/resolution run against the exact shapes shipped on npm,
+ * offline and deterministic. `name` is the fixture directory (e.g.
+ * `auro-button`, `auro-formkit`); the destination package is taken from the
+ * fixture's own `package.json` `name`.
  */
 export async function installRealPackage(
   cwd: string,
@@ -158,19 +178,10 @@ export async function installRealPackage(
   const srcDir = path.join(FIXTURE_PACKAGES, name);
   const pkgJson = JSON.parse(
     await readFile(path.join(srcDir, "package.json"), "utf-8"),
-  ) as { name: string; customElements?: string };
+  ) as { name: string };
 
   const destDir = path.join(cwd, "node_modules", ...pkgJson.name.split("/"));
-  await mkdir(destDir, { recursive: true });
-  await copyFile(
-    path.join(srcDir, "package.json"),
-    path.join(destDir, "package.json"),
-  );
-
-  const manifestRel = pkgJson.customElements ?? "custom-elements.json";
-  const manifestDest = path.join(destDir, manifestRel);
-  await mkdir(path.dirname(manifestDest), { recursive: true });
-  await copyFile(path.join(srcDir, manifestRel), manifestDest);
+  await cp(srcDir, destDir, { recursive: true });
 }
 
 /** A minimal manifest documenting a single registered custom element. */

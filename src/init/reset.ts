@@ -3,17 +3,20 @@
  * run produced. Two phases so the command can show an accurate confirm list
  * before touching disk (mirroring registry.ts's plan/apply split):
  *
- *  - {@link planReset} — READ-ONLY. Stats each known artifact path, signature-
- *    guards the grounding files (`AGENTS.md`/`CLAUDE.md`) and the CLI config so an
- *    unrelated or hand-authored file is never deleted, and computes the two
- *    config un-merges (`.vscode/settings.json`, `tsconfig.json`/`jsconfig.json`).
- *  - {@link applyReset} — the only mutating step: delete the guarded files, write
+ *  - {@link planReset}: READ-ONLY. Stats each known artifact path, signature-
+ *    guards the CLI config so an unrelated file is never deleted, and computes
+ *    the un-merges: the two configs (`.vscode/settings.json`,
+ *    `tsconfig.json`/`jsconfig.json`, or the configs a solution-style root
+ *    references), plus the Auro section init added to
+ *    `AGENTS.md` and `CLAUDE.md`. A grounding file is removed only when nothing
+ *    but Auro's content is left in it.
+ *  - {@link applyReset}: the only mutating step. Delete the guarded files, write
  *    the un-merged configs, prune the now-empty `auro-types/` and `.vscode/` dirs.
  *
  * Sweeps the frozen artifact paths directly (layout constants) rather than
  * trusting `auro.config.json`, so a reset still works when that file was deleted
  * or corrupted. Deliberately does NOT reverse the one-way `auro-formkit`
- * migration codemod — that edits package.json + import specifiers and is not
+ * migration codemod, which edits package.json and import specifiers and isn't
  * safely reversible; the command notes this rather than guessing.
  *
  * @see docs/pt-m2-completion-plan.md and the `auro init` inventory in the
@@ -33,6 +36,7 @@ import { parse as parseJsonc } from "jsonc-parser";
 import { CONFIG_FILENAME } from "#init/config.js";
 import {
   CSS_SNIPPETS_PATH,
+  ELEMENT_TYPES_PATH,
   FRAMEWORK_TYPES_DIR,
   HTML_CUSTOM_DATA_PATH,
   JSX_TYPES_PATH,
@@ -45,12 +49,13 @@ import {
   unmergeTsconfigInclude,
   unmergeVsCodeSettings,
 } from "#init/editors/settings.js";
+import { resolveTsProgramConfig } from "#init/editors/tsProgramConfig.js";
 import {
-  AGENTS_FILENAME,
-  CLAUDE_FILENAME,
-  CLAUDE_MD,
-  GROUNDING_MARKER,
-} from "#init/layout.js";
+  groundingFilesShareOneFile,
+  isLegacyAgentsMd,
+  removeSection,
+} from "#init/groundingMerge.js";
+import { AGENTS_FILENAME, CLAUDE_FILENAME, CLAUDE_MD } from "#init/layout.js";
 import { loadConfig, RegistryError } from "#init/registry.js";
 
 /** A generated file that exists but did not pass its signature guard. */
@@ -143,55 +148,88 @@ const UNCONDITIONAL_ARTIFACTS = [
   CSS_SNIPPETS_PATH,
   JSX_TYPES_PATH,
   SVELTE_TYPES_PATH,
+  ELEMENT_TYPES_PATH,
 ] as const;
 
+/** Why a grounding file with broken section markers is left alone. */
+const MALFORMED_SECTION_REASON =
+  "its `auro-init` section markers are incomplete or repeated";
+
 /**
- * Classify a grounding file: `"remove"` when it carries the Auro signature,
- * `"skip"` with a reason when it exists but looks hand-authored/unrelated, or
- * `null` when it is absent. `AGENTS.md` is matched by the generated marker
- * comment; `CLAUDE.md` by exact equality with the thin generated body.
+ * Plan the reset of one grounding file: take its Auro section back out, or
+ * remove the whole file when nothing else is left or `isWholeFile` recognizes a
+ * file from a release before the section format. A file with no section is the
+ * team's and isn't listed. Returns true when the file is removed.
  */
-function classifyGroundingFile(
-  contents: string | null,
-  kind: "agents" | "claude",
-): "remove" | SkippedFile["reason"] | null {
-  if (contents === null) {
-    return null;
+function planGroundingReset(
+  rel: string,
+  contents: string,
+  isWholeFile: (contents: string) => boolean,
+  plan: Pick<ResetPlan, "filesToRemove" | "filesToSkip" | "unmerges">,
+): boolean {
+  const rest = removeSection(contents);
+  if (rest === "malformed") {
+    plan.filesToSkip.push({ path: rel, reason: MALFORMED_SECTION_REASON });
+    return false;
   }
-  if (kind === "agents") {
-    return contents.includes(GROUNDING_MARKER)
-      ? "remove"
-      : `not recognized as an \`auro init\` file (missing the "${GROUNDING_MARKER}" marker)`;
+  if (rest === "" || (rest === null && isWholeFile(contents))) {
+    plan.filesToRemove.push(rel);
+    return true;
   }
-  return contents.trim() === CLAUDE_MD.trim()
-    ? "remove"
-    : "contains content beyond the generated `@AGENTS.md` import";
+  if (rest !== null) {
+    plan.unmerges.push({
+      path: rel,
+      result: { contents: rest, changed: true },
+    });
+  }
+  return false;
 }
 
 /**
  * Plan a reset for `cwd` without touching disk. Sweeps every known artifact
  * path, signature-guards the grounding files and the CLI config, and computes
- * the two config un-merges against their current contents.
+ * the un-merges (the two configs, plus the Auro section in `AGENTS.md` and
+ * `CLAUDE.md`) against their current contents. When `CLAUDE.md` and `AGENTS.md`
+ * are one file (a symlink either way, or a hard link), it's reset once through
+ * the `AGENTS.md` name, and both names go when nothing else is left.
  */
 export function planReset(cwd: string): ResetPlan {
   const filesToRemove: string[] = [];
   const filesToSkip: SkippedFile[] = [];
   const warnings: string[] = [];
+  const unmerges: ConfigUnmerge[] = [];
+  const groundingPlan = { filesToRemove, filesToSkip, unmerges };
 
-  // Grounding files — signature-guarded so we never delete a file we cannot
-  // confirm we authored.
-  for (const [rel, kind] of [
-    [AGENTS_FILENAME, "agents"],
-    [CLAUDE_FILENAME, "claude"],
-  ] as const) {
-    const verdict = classifyGroundingFile(
-      readOrNull(toAbsolute(cwd, rel)),
-      kind,
+  // Grounding files: only the Auro section init added is removed, so the team's
+  // own content is never touched.
+  const agentsContents = readOrNull(toAbsolute(cwd, AGENTS_FILENAME));
+  const agentsRemoved =
+    agentsContents !== null &&
+    planGroundingReset(
+      AGENTS_FILENAME,
+      agentsContents,
+      isLegacyAgentsMd,
+      groundingPlan,
     );
-    if (verdict === "remove") {
-      filesToRemove.push(rel);
-    } else if (verdict !== null) {
-      filesToSkip.push({ path: rel, reason: verdict });
+  const claudeContents = readOrNull(toAbsolute(cwd, CLAUDE_FILENAME));
+  if (claudeContents !== null) {
+    // Two names for one file read the same. Checking that too means a false
+    // link match can never get a hand-written CLAUDE.md deleted.
+    if (groundingFilesShareOneFile(cwd) && claudeContents === agentsContents) {
+      // The AGENTS.md entry already resets the shared file. When that removes
+      // it, remove the CLAUDE.md name too, or a hard link would keep it.
+      if (agentsRemoved) {
+        filesToRemove.push(CLAUDE_FILENAME);
+      }
+    } else {
+      // A bare `@AGENTS.md` file from a release before the section format goes
+      // only with the AGENTS.md it imports, so a team's own import stays.
+      planGroundingReset(
+        CLAUDE_FILENAME,
+        claudeContents,
+        (contents) => agentsRemoved && contents.trim() === CLAUDE_MD.trim(),
+        groundingPlan,
+      );
     }
   }
 
@@ -217,9 +255,7 @@ export function planReset(cwd: string): ResetPlan {
   }
 
   // Config un-merges. settings.json is standalone; the TS include lives in the
-  // first of tsconfig.json/jsconfig.json that exists (matches the write-side
-  // "first existing wins" rule).
-  const unmerges: ConfigUnmerge[] = [];
+  // config `resolveTsProgramConfig` picks (shared with the write side).
   const settingsRel = `${VSCODE_DIR}/${VSCODE_SETTINGS_FILENAME}`;
   const settingsContents = readOrNull(toAbsolute(cwd, settingsRel));
   if (settingsContents !== null) {
@@ -240,7 +276,15 @@ export function planReset(cwd: string): ResetPlan {
       }
     }
   }
-  for (const configRel of ["tsconfig.json", "jsconfig.json"]) {
+  // The root config always, plus — for a solution-style root like Vite's — every
+  // root-level config it references, since that is where the entry belongs (and
+  // a hand-wired one after an "ambiguous" warning should go too).
+  const tsProgram = resolveTsProgramConfig(cwd);
+  const tsConfigRels =
+    tsProgram.rootRel === null
+      ? []
+      : [tsProgram.rootRel, ...tsProgram.referencedRels];
+  for (const configRel of tsConfigRels) {
     const contents = readOrNull(toAbsolute(cwd, configRel));
     if (contents === null) {
       continue;
@@ -251,8 +295,6 @@ export function planReset(cwd: string): ResetPlan {
     } else if (result.changed) {
       unmerges.push({ path: configRel, result });
     }
-    // Only the first existing config is authoritative; stop after it.
-    break;
   }
 
   return {

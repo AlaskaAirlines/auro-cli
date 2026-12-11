@@ -136,8 +136,8 @@ test("JSX types fixture augments JSX.IntrinsicElements for resolved tags", () =>
   );
   assert.match(
     JSX_TYPES,
-    /import type \{ AuroInput[^}]*\} from "@aurodesignsystem\/auro-formkit\/auro-input"/u,
-    "monorepo class imported from its subpath export",
+    /import type \{ AuroInput[^}]*\} from "@aurodesignsystem\/auro-formkit\/auro-input\/class"/u,
+    "monorepo class imported from the subpath export that declares it",
   );
 });
 
