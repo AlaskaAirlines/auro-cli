@@ -245,3 +245,28 @@ test("svelte target: a split config with no single app config is an inconsistenc
   assert.equal(verdict.inconsistencies.length, 1);
   assert.match(verdict.inconsistencies[0], /only references other configs/);
 });
+
+test("svelte target: a split config with no single app config is wired once a referenced config lists the entry by hand", async (t: TestContext) => {
+  const cwd = await tempCwd(t);
+  seed(cwd, SVELTE_TYPES_PATH, "export {};");
+  seed(
+    cwd,
+    "tsconfig.json",
+    JSON.stringify({
+      files: [],
+      references: [
+        { path: "./tsconfig.app.json" },
+        { path: "./tsconfig.test.json" },
+      ],
+    }),
+  );
+  seed(
+    cwd,
+    "tsconfig.app.json",
+    JSON.stringify({ include: ["src", TSCONFIG_INCLUDE_ENTRY] }),
+  );
+  seed(cwd, "tsconfig.test.json", JSON.stringify({ include: ["src"] }));
+
+  const verdict = verifyEditorWiring(cwd, { ...OFF, svelte: true });
+  assert.deepEqual(verdict.inconsistencies, []);
+});

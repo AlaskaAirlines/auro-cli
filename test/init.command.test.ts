@@ -979,6 +979,54 @@ test("Vite split config: no config clearly covers src/ → nothing edited, names
   assert.match(err, /by hand/u);
 });
 
+test("Vite split config: two configs cover src/ → warns once, then stays quiet after the hand fix", async (t) => {
+  const cwd = await tempCwd(t);
+  await installRealPackage(cwd, "auro-button");
+  const root = `${JSON.stringify(
+    {
+      files: [],
+      references: [
+        { path: "./tsconfig.app.json" },
+        { path: "./tsconfig.test.json" },
+      ],
+    },
+    null,
+    2,
+  )}\n`;
+  await writeFile(path.join(cwd, "tsconfig.json"), root);
+  await writeFile(
+    path.join(cwd, "tsconfig.app.json"),
+    `${JSON.stringify({ include: ["src"] }, null, 2)}\n`,
+  );
+  const testConfig = `${JSON.stringify({ include: ["src"] }, null, 2)}\n`;
+  await writeFile(path.join(cwd, "tsconfig.test.json"), testConfig);
+  stubEditorRun(t, cwd);
+  const stderr = captureWrite(t, process.stderr);
+
+  // First run: ambiguous, so nothing is edited and the manual step is shown.
+  await runInit({ prefix: "myapp-", jsx: true, offline: true });
+  const first = stderr();
+  assert.match(first, /more than one/u);
+  assert.match(first, /by hand/u);
+
+  // The developer follows the manual step.
+  const handWired = `${JSON.stringify({ include: ["src", "auro-types"] }, null, 2)}\n`;
+  await writeFile(path.join(cwd, "tsconfig.app.json"), handWired);
+
+  // Second run: no warning, no incomplete-wiring banner, nothing rewritten.
+  await runInit({ prefix: "myapp-", jsx: true, offline: true });
+  const second = stderr().slice(first.length);
+  assert.doesNotMatch(second, /by hand/u, "no manual-step warning");
+  assert.doesNotMatch(
+    second,
+    /wiring is incomplete/u,
+    "no incomplete-wiring banner",
+  );
+  assert.equal(await readOutput(cwd, "tsconfig.json"), root);
+  assert.equal(await readOutput(cwd, "tsconfig.app.json"), handWired);
+  assert.equal(await readOutput(cwd, "tsconfig.test.json"), testConfig);
+});
+
 test("--svelte writes the Svelte types artifact", async (t) => {
   const cwd = await tempCwd(t);
   await installRealPackage(cwd, "auro-button");
