@@ -1172,7 +1172,10 @@ network):
 
 The `auro-types/` dir is deliberately **non-dotted** so TypeScript's default `**/*`
 include picks it up with **zero** tsconfig edits; when a project has an explicit
-`include`/`files`, init appends `"auro-types"` non-destructively (see M2-6).
+`include`/`files`, init appends `"auro-types"` non-destructively (see M2-6). A root
+`tsconfig.json` that only references other configs (Vite's `react-ts`/`svelte-ts`
+layout: `files: []` + `references`) is never edited; the entry goes into the
+referenced config whose `include` covers `src/` (`tsconfig.app.json`).
 
 New `auro init` options (tri-state, commander-negatable):
 
@@ -1424,7 +1427,17 @@ still activates against a genuine pre-existing config.
      default-include project (no `include`/`files`), confirm init makes **no**
      tsconfig edit yet the `.tsx` still type-checks (the non-dotted dir is auto-picked
      up).
-3. **Unrecoverable config → warn + still write.** Temporarily corrupt the
+3. **Vite split config.** Scaffold `npm create vite@latest -- --template react-ts`
+   (and `svelte-ts`), install a component, use its tag in `src/`, and run
+   `auro init --prefix demo-`.
+   - **Expect:** the root `tsconfig.json` is unchanged and `"auro-types"` is
+     appended to `tsconfig.app.json` `include`. `npx tsc -b` passes (React), and a
+     misused Auro attribute fails `tsc -b` / `npx svelte-check --tsconfig
+     ./tsconfig.app.json`. A root an earlier release edited (`include:
+     ["auro-types"]` next to `files: []`) has that entry removed. If no single
+     referenced config includes `src/`, nothing is edited and a warning names the
+     candidate files.
+4. **Unrecoverable config → warn + still write.** Temporarily corrupt the
    `tsconfig.json` (malformed JSONC) and run `auro init --jsx`.
    - **Expect:** a stderr warning carrying the exact manual `include` line to add, the
      `.d.ts` **still written**, and the tsconfig left untouched (regression-covered;

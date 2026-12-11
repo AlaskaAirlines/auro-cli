@@ -6,7 +6,8 @@
  *  - {@link planReset}: READ-ONLY. Stats each known artifact path, signature-
  *    guards the CLI config so an unrelated file is never deleted, and computes
  *    the un-merges: the two configs (`.vscode/settings.json`,
- *    `tsconfig.json`/`jsconfig.json`), plus the Auro section init added to
+ *    `tsconfig.json`/`jsconfig.json`, or the configs a solution-style root
+ *    references), plus the Auro section init added to
  *    `AGENTS.md` and `CLAUDE.md`. A grounding file is removed only when nothing
  *    but Auro's content is left in it.
  *  - {@link applyReset}: the only mutating step. Delete the guarded files, write
@@ -47,6 +48,7 @@ import {
   unmergeTsconfigInclude,
   unmergeVsCodeSettings,
 } from "#init/editors/settings.js";
+import { resolveTsProgramConfig } from "#init/editors/tsProgramConfig.js";
 import {
   groundingFilesShareOneFile,
   isLegacyAgentsMd,
@@ -251,8 +253,7 @@ export function planReset(cwd: string): ResetPlan {
   }
 
   // Config un-merges. settings.json is standalone; the TS include lives in the
-  // first of tsconfig.json/jsconfig.json that exists (matches the write-side
-  // "first existing wins" rule).
+  // config `resolveTsProgramConfig` picks (shared with the write side).
   const settingsRel = `${VSCODE_DIR}/${VSCODE_SETTINGS_FILENAME}`;
   const settingsContents = readOrNull(toAbsolute(cwd, settingsRel));
   if (settingsContents !== null) {
@@ -273,7 +274,15 @@ export function planReset(cwd: string): ResetPlan {
       }
     }
   }
-  for (const configRel of ["tsconfig.json", "jsconfig.json"]) {
+  // The root config always, plus — for a solution-style root like Vite's — every
+  // root-level config it references, since that is where the entry belongs (and
+  // a hand-wired one after an "ambiguous" warning should go too).
+  const tsProgram = resolveTsProgramConfig(cwd);
+  const tsConfigRels =
+    tsProgram.rootRel === null
+      ? []
+      : [tsProgram.rootRel, ...tsProgram.referencedRels];
+  for (const configRel of tsConfigRels) {
     const contents = readOrNull(toAbsolute(cwd, configRel));
     if (contents === null) {
       continue;
@@ -284,8 +293,6 @@ export function planReset(cwd: string): ResetPlan {
     } else if (result.changed) {
       unmerges.push({ path: configRel, result });
     }
-    // Only the first existing config is authoritative; stop after it.
-    break;
   }
 
   return {

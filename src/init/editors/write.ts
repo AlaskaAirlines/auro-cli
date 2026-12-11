@@ -36,8 +36,10 @@ import type { EditorArtifact } from "#init/editors/manifest.js";
 import {
   mergeTsconfigInclude,
   mergeVsCodeSettings,
+  unmergeTsconfigInclude,
 } from "#init/editors/settings.js";
 import { buildSvelteTypes } from "#init/editors/svelteTypes.js";
+import { resolveTsProgramConfig } from "#init/editors/tsProgramConfig.js";
 import type { ResolvedComponent } from "#init/resolver.js";
 
 /** Outcome of writing the enabled editor artifacts and wiring. */
@@ -92,7 +94,9 @@ async function readOrEmpty(absolute: string): Promise<string> {
  * merge runs once when either the JSX or Svelte target is on, and only when a
  * `tsconfig.json` (or its JS-project `jsconfig.json` variant) already exists
  * (absent → the default program glob already picks up the non-dotted
- * `auro-types/`, so there is nothing to wire).
+ * `auro-types/`, so there is nothing to wire). A solution-style root that only
+ * references other configs is never given the entry; it goes into the
+ * referenced config that covers `src/` (see ./tsProgramConfig.ts).
  */
 export async function writeEditorArtifacts(
   cwd: string,
@@ -146,20 +150,25 @@ export async function writeEditorArtifacts(
     }
   }
 
-  // A single config wiring covers both TS-consuming targets. Prefer tsconfig.json;
-  // a JS-based Svelte/JSX project uses jsconfig.json instead (TypeScript ignores
-  // jsconfig.json when a tsconfig.json is present, so tsconfig wins when both
-  // exist). Only touch an existing config — neither present is the "default glob
-  // covers the non-dotted auro-types/" branch, so there is nothing to wire.
+  // A single config wiring covers both TS-consuming targets. See
+  // ./tsProgramConfig.ts for which file that is: the root tsconfig.json (or
+  // jsconfig.json), or for a solution-style root like Vite's the referenced config
+  // that covers src/. No config at all is the "default glob covers the non-dotted
+  // auro-types/" branch, so there is nothing to wire.
   if (selection.jsx || selection.svelte) {
-    for (const configRel of ["tsconfig.json", "jsconfig.json"]) {
-      const configAbs = path.join(cwd, configRel);
-      const existing = await readOrEmpty(configAbs);
-      if (existing === "") {
-        continue;
-      }
+    const resolved = resolveTsProgramConfig(cwd);
+    if (resolved.solutionStyle && resolved.rootRel !== null) {
+      // An earlier `auro init` added the entry to the solution-style root, which
+      // breaks `tsc -b`. Take it back out; the root is otherwise left alone.
+      await repairSolutionRoot(cwd, resolved.rootRel, written, warnings);
+    }
+    if (resolved.unresolved) {
+      warnings.push(resolved.unresolved);
+    } else if (resolved.targetRel !== null) {
+      const configRel = resolved.targetRel;
+      const configAbs = toAbsolute(cwd, configRel);
       const merged = mergeTsconfigInclude(
-        existing,
+        await readOrEmpty(configAbs),
         TSCONFIG_INCLUDE_ENTRY,
         configRel,
       );
@@ -171,10 +180,32 @@ export async function writeEditorArtifacts(
         await fs.writeFile(configAbs, merged.contents, "utf-8");
         written.push(configRel);
       }
-      // Only the first existing config is authoritative; stop after it.
-      break;
     }
   }
 
   return { written, warnings };
+}
+
+/**
+ * Remove the framework-types entry from a solution-style root config, where an
+ * earlier `auro init` put it by mistake. A no-op when the entry isn't there.
+ */
+async function repairSolutionRoot(
+  cwd: string,
+  rootRel: string,
+  written: string[],
+  warnings: string[],
+): Promise<void> {
+  const rootAbs = toAbsolute(cwd, rootRel);
+  const result = unmergeTsconfigInclude(
+    await readOrEmpty(rootAbs),
+    TSCONFIG_INCLUDE_ENTRY,
+    rootRel,
+  );
+  if (result.warning) {
+    warnings.push(result.warning);
+  } else if (result.changed) {
+    await fs.writeFile(rootAbs, result.contents, "utf-8");
+    written.push(rootRel);
+  }
 }
