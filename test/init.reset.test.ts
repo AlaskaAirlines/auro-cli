@@ -13,6 +13,7 @@ import { type TestContext, test } from "node:test";
 import { CONFIG_FILENAME, CONFIG_VERSION } from "../src/init/config.ts";
 import {
   CSS_SNIPPETS_PATH,
+  ELEMENT_TYPES_PATH,
   HTML_CUSTOM_DATA_PATH,
   HTML_CUSTOM_DATA_SETTINGS_ENTRY,
   JSX_TYPES_PATH,
@@ -92,6 +93,7 @@ function seedFullInit(cwd: string): void {
   seed(cwd, CSS_SNIPPETS_PATH, "{}");
   seed(cwd, JSX_TYPES_PATH, "export {};");
   seed(cwd, SVELTE_TYPES_PATH, "export {};");
+  seed(cwd, ELEMENT_TYPES_PATH, "export {};");
   seed(
     cwd,
     ".vscode/settings.json",
@@ -361,6 +363,7 @@ test("applyReset removes every artifact, un-merges configs, and prunes empty dir
     CSS_SNIPPETS_PATH,
     JSX_TYPES_PATH,
     SVELTE_TYPES_PATH,
+    ELEMENT_TYPES_PATH,
   ]) {
     assert.ok(!has(cwd, rel), `${rel} should be removed`);
   }

@@ -139,7 +139,7 @@ Checks a component's Custom Elements Manifest (default: `./custom-elements.json`
 
 It runs three kinds of check:
 
-- **Manifest rules**: required names and schema version; types that parse and are valid TypeScript (errors), and types precise enough for editors to complete (`string` literals not widened by a bare `string`, enumerated attributes like `variant` typed as a union); lowercase attribute names; missing descriptions; deprecations that aren't flagged with `@deprecated` or don't say what to use instead; and private members that leak into autocomplete as attributes.
+- **Manifest rules**: required names and schema version; types that parse and are valid TypeScript (errors), and types precise enough for editors to complete (`string` literals not widened by a bare `string`, enumerated attributes like `variant` typed as a union); lowercase attribute names; missing descriptions; deprecations that aren't flagged with `@deprecated` or don't say what to use instead; private members that leak into autocomplete as attributes; custom events with no detail type (a bare `CustomEvent`, or no type at all on an event that isn't a native DOM event); and elements `auro-form` collects values from that don't declare a `name` attribute.
 - **Generation smoke**: builds the JSX and Svelte type declarations `auro init` would write from the manifest and compiles them with `tsc`. This is the path an app takes, so a manifest that passes the rules but still breaks the generated types fails here.
 - **Source rules**: reads the JSDoc in each source file the manifest lists, for problems the manifest alone can't show, such as a redundant `@default false` on a boolean property.
 
@@ -296,7 +296,7 @@ auro init --prefix myapp-
 
 | File | What it's for |
 | --- | --- |
-| `AGENTS.md` | Grounding for AI assistants: each installed component, its tag, how to import and register it, and its API. If the file already exists, `auro init` adds an Auro section between markers and leaves the rest alone. Re-running updates only that section. |
+| `AGENTS.md` | Grounding for AI assistants: each installed component, its tag, how to import and register it, and its API. In a Svelte project it also explains Svelte's accessibility warnings on Auro elements, and when to silence them. If the file already exists, `auro init` adds an Auro section between markers and leaves the rest alone. Re-running updates only that section. |
 | `CLAUDE.md` | Points Claude Code at `AGENTS.md` (`@AGENTS.md`). An existing file gets the same Auro section treatment. |
 | `auro.config.json` | Records each component's tag and your editor-target choices, so later runs, including in CI, give the same result without prompting. |
 
@@ -310,6 +310,8 @@ auro init --prefix myapp-
 | CSS `::part()` snippets | `.vscode/auro.code-snippets` | the project has a `.vscode/` folder |
 | JSX/React types | `auro-types/auro-jsx.d.ts` | `tsconfig.json` sets `compilerOptions.jsx`, or `react` is a dependency |
 | Svelte types | `auro-types/auro-svelte.d.ts` | `svelte` is a dependency, or there's a `svelte.config.*` |
+
+With either the JSX or the Svelte types on, `auro init` also writes `auro-types/auro-elements.d.ts`. It adds each tag to `HTMLElementTagNameMap`, so `document.querySelector("myapp-button")` returns the component's class. The JSX types work in Solid with no further setup.
 
 The JSX and Svelte types type-check your use of Auro tags (unknown attributes, wrong values) once `auro-types/` is in your TypeScript program. With no `tsconfig.json` or `jsconfig.json`, or one that sets neither `include` nor `files`, it already is. Otherwise `auro init` adds `"auro-types"` to `include`. When the root `tsconfig.json` only references other configs, as in Vite's `react-ts` and `svelte-ts` templates, the entry goes into the referenced config that includes `src/` (`tsconfig.app.json`), and the root is left alone. If `auro init` can't tell which config that is, or can't safely edit one, it changes nothing and prints the line to add by hand. Existing `settings.json` and `tsconfig.json` files keep their comments and other settings.
 

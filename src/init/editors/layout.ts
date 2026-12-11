@@ -107,6 +107,16 @@ export const JSX_TYPES_PATH = `${FRAMEWORK_TYPES_DIR}/${JSX_TYPES_FILENAME}`;
  */
 export const SVELTE_TYPES_PATH = `${FRAMEWORK_TYPES_DIR}/${SVELTE_TYPES_FILENAME}`;
 
+/**
+ * The DOM element types (adds each registered tag to `HTMLElementTagNameMap`),
+ * written alongside the JSX and Svelte types. Its own file, so the Svelte types
+ * stay free of package imports.
+ */
+export const ELEMENT_TYPES_FILENAME = "auro-elements.d.ts";
+
+/** The element types' path relative to the project root. */
+export const ELEMENT_TYPES_PATH = `${FRAMEWORK_TYPES_DIR}/${ELEMENT_TYPES_FILENAME}`;
+
 /** The `tsconfig.json` key that puts declaration files on the TypeScript program. */
 export const TSCONFIG_INCLUDE_KEY = "include";
 
