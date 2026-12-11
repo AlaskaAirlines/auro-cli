@@ -5,6 +5,7 @@ import { test } from "node:test";
 import ts from "typescript";
 import type { AuroConfig } from "../src/init/config.ts";
 import {
+  canonicalTagUses,
   emptyConfig,
   extractSvelteScripts,
   inferPrefixFromTag,
@@ -646,6 +647,16 @@ test("planTagResolution: formkit components the project never imports are not ad
   assert.equal(plan.resolvedTags.get("auro-radio"), "seats-radio");
   assert.equal(plan.resolvedTags.get("auro-datepicker"), "seats-datepicker");
   assert.deepEqual(advisedTags(plan), [], "unused components are not advised");
+  assert.deepEqual(
+    plan.reconciliationWarnings,
+    [],
+    "nothing goes in the red banner",
+  );
+  assert.deepEqual(
+    plan.uncheckedComponents,
+    ["auro-radio", "auro-radio-group", "auro-datepicker"],
+    "unused components are listed on the quiet line",
+  );
 });
 
 test("planTagResolution: a used formkit component with no register() is still advised", async (t) => {
@@ -785,12 +796,19 @@ test("planTagResolution: a package inside a node_modules path or CDN URL counts 
     scan: importsOnly(
       `../node_modules/${FORMKIT}/auro-input/class.js`,
       `https://cdn.jsdelivr.net/npm/${FORMKIT}@6.2.4/auro-datepicker/+esm`,
+      // esm.sh's `/*` marks every dependency external.
+      `https://esm.sh/*${FORMKIT}@6/auro-radio`,
       // A different package whose name only starts with the formkit name.
       `${FORMKIT}-extras/auro-radio`,
     ),
     prefix: "seats-",
   });
-  assert.deepEqual(advisedTags(plan), ["auro-input", "auro-datepicker"]);
+  assert.deepEqual(advisedTags(plan), [
+    "auro-input",
+    "auro-radio",
+    "auro-radio-group",
+    "auro-datepicker",
+  ]);
 });
 
 test("planTagResolution: a versioned root specifier loads the whole package", () => {
@@ -804,7 +822,342 @@ test("planTagResolution: a versioned root specifier loads the whole package", ()
   assert.deepEqual(advisedTags(plan), ["auro-button"]);
 });
 
-test("scanProject counts Auro references in HTML and Astro markup as use", async (t) => {
+const ICON = "@aurodesignsystem/auro-icon";
+
+test("scanSource: an import() argument counts every path a ?:, ?? or || could give", () => {
+  const scan = scanSource(
+    "src/lazy.ts",
+    `await import(flag ? "${FORMKIT}/auro-radio" : "${FORMKIT}/auro-input");
+     await import(override ?? "${BUTTON}");
+     require(a || \`${ICON}/\${name}\`);`,
+  );
+  assert.deepEqual(scan.importedModules, [
+    `${FORMKIT}/auro-radio`,
+    `${FORMKIT}/auro-input`,
+    BUTTON,
+    `${ICON}/*`,
+  ]);
+});
+
+test("canonicalTagUses finds elements and exact tag strings, and nothing else", () => {
+  const tags = ["auro-input", "auro-radio", "auro-radio-group", "auro-select"];
+  const uses = canonicalTagUses(
+    [
+      `import "${FORMKIT}/auro-input";`, // 1: a package path isn't a use
+      `const map = { "auro-select": SeatsSelect };`, // 2: an object key isn't
+      "<auro-radio-group horizontal>", // 3: not a use of auro-radio
+      "  <Auro-Radio\n>", // 4: case-insensitive, a line break ends the name
+      "</auro-radio-group>", // 6
+      `document.createElement("auro-input");`, // 7
+      "// <auro-select>", // 8: a comment
+      "/* <auro-select> */ <!-- <auro-select> -->", // 9
+      `<p>The auro-select element and <auro-selected> aren't uses.</p>`, // 10
+      `querySelector('auro-select')`, // 11
+    ].join("\n"),
+    tags,
+  );
+  assert.deepEqual(Object.fromEntries(uses), {
+    "auro-radio-group": 3,
+    "auro-radio": 4,
+    "auro-input": 7,
+    "auro-select": 11,
+  });
+});
+
+test("canonicalTagUses counts a ?: branch, a case and a Pug element, but not a JSX comment or a parameter default", () => {
+  const tags = ["auro-input", "auro-radio", "auro-select", "auro-datepicker"];
+  assert.deepEqual(
+    Object.fromEntries(
+      canonicalTagUses(
+        [
+          "const A = () => <div>{/* <auro-datepicker /> */}</div>;",
+          "foo()// <auro-datepicker>",
+          `static register(e="auro-datepicker"){}`,
+          `function r(name = 'auro-datepicker', x) {}`,
+          `document.createElement(legacy ? 'auro-select' : 'seats-select');`,
+          `switch (el.localName) { case "auro-radio": break; }`,
+        ].join("\n"),
+        tags,
+        ".tsx",
+      ),
+    ),
+    { "auro-select": 5, "auro-radio": 6 },
+  );
+  assert.deepEqual(
+    [
+      ...canonicalTagUses(
+        `form\n  auro-input(name="a")\n  seats-radio`,
+        tags,
+        ".pug",
+      ),
+    ],
+    [["auro-input", 2]],
+  );
+});
+
+test("canonicalTagUses leaves out template comments and MDX code samples, and reads Svelte blocks", () => {
+  const tags = ["auro-input"];
+  for (const [extension, text] of [
+    [".njk", "{# <auro-input> #}"],
+    [".hbs", "{{!-- <auro-input> --}} {{! <auro-input> }}"],
+    [".ejs", "<%# <auro-input> %>"],
+    [".jsp", "<%-- <auro-input> --%>"],
+    [".cshtml", "@* <auro-input> *@"],
+    [
+      ".mdx",
+      "Use `<auro-input>`.\n\n```html\n<auro-input></auro-input>\n```\n",
+    ],
+  ]) {
+    assert.deepEqual(
+      [...canonicalTagUses(text, tags, extension)],
+      [],
+      `${extension}: ${text}`,
+    );
+  }
+  // Svelte's `{#if}` isn't a `{# #}` comment.
+  assert.deepEqual(
+    [
+      ...canonicalTagUses(
+        "{#if a}\n<auro-input />\n{/if}{#each b as c}{c}{/each} #}",
+        tags,
+        ".svelte",
+      ),
+    ],
+    [["auro-input", 2]],
+  );
+  // MDX outside a code sample renders the element.
+  assert.deepEqual(
+    [...canonicalTagUses("# Form\n\n<auro-input />\n", tags, ".mdx")],
+    [["auro-input", 3]],
+  );
+});
+
+test("scanProject records where each canonical tag is first used, in source, markup and Storybook", async (t) => {
+  const cwd = await tempCwd(t);
+  await writeSource(
+    cwd,
+    "src/Form.svelte",
+    `<script>import "${FORMKIT}/auro-input";</script>\n<auro-input></auro-input>`,
+  );
+  await writeSource(
+    cwd,
+    "src/widget.ts",
+    `export const el = () => document.createElement("auro-radio");`,
+  );
+  await writeSource(
+    cwd,
+    "_includes/layout.njk",
+    `<script type="module" src="{{ cdn }}/${FORMKIT}@6/auro-datepicker/+esm"></script>\n<auro-datepicker></auro-datepicker>`,
+  );
+  await writeSource(
+    cwd,
+    ".storybook/preview-head.html",
+    "<auro-select></auro-select>",
+  );
+  await writeSource(cwd, "README.md", "<auro-radio-group></auro-radio-group>");
+  await writeSource(cwd, "node_modules/x/a.html", "<auro-radio-group>");
+  // Build output with a bundled copy of Auro's code, and type declarations.
+  for (const generated of [
+    "storybook-static/assets/chunk.js",
+    "playwright-report/index.html",
+    "test-results/x/trace.html",
+  ]) {
+    await writeSource(
+      cwd,
+      generated,
+      `class A { static register(e) { customElements.define("auro-radio-group", A); } }`,
+    );
+  }
+  await writeSource(
+    cwd,
+    "src/types/global.d.ts",
+    `import { AuroRadio } from "${FORMKIT}/auro-radio/class";
+     declare global { interface HTMLElementTagNameMap { "auro-radio-group": AuroRadio } }`,
+  );
+  const scan = scanProject(cwd, [
+    "auro-input",
+    "auro-radio",
+    "auro-radio-group",
+    "auro-datepicker",
+    "auro-select",
+  ]);
+  assert.deepEqual(Object.fromEntries(scan.canonicalTagUses ?? []), {
+    "auro-input": path.join("src", "Form.svelte:2"),
+    "auro-radio": path.join("src", "widget.ts:1"),
+    "auro-datepicker": path.join("_includes", "layout.njk:2"),
+    "auro-select": path.join(".storybook", "preview-head.html:1"),
+  });
+  assert.deepEqual(
+    scan.importedModules,
+    [`${FORMKIT}/auro-input`],
+    "a declaration file's import isn't a load",
+  );
+});
+
+test("planTagResolution: a canonical tag the project uses is advised with where, however it's loaded", () => {
+  const plan = planTagResolution(FORMKIT_SET, {
+    scan: {
+      matches: [{ className: "AuroInput", tag: "seats-input" }],
+      importedModules: [`${FORMKIT}/auro-input/class`],
+      canonicalTagUses: new Map([["auro-radio", "views/l.njk:4"]]),
+      warnings: [],
+    },
+    prefix: "seats-",
+  });
+  // auro-radio is loaded from a CDN no import shows, but its tag is used.
+  assert.deepEqual(advisedTags(plan), ["auro-radio"]);
+  const [advisory] = plan.reconciliationWarnings;
+  assert.ok(advisory.includes("'<auro-radio>' (views/l.njk:4)"), advisory);
+  assert.ok(advisory.includes("AuroRadio.register('seats-radio')"), advisory);
+  assert.ok(advisory.includes(`"auro-radio": "auro-radio"`), advisory);
+  assert.deepEqual(plan.uncheckedComponents, [
+    "auro-radio-group",
+    "auro-datepicker",
+  ]);
+});
+
+/**
+ * Asserts every component grounded under the prefix without a register() is
+ * either advised or unchecked: none goes unmentioned.
+ */
+function assertNoneSilent(
+  plan: ReturnType<typeof planTagResolution>,
+  registered: readonly string[],
+  message: string,
+): void {
+  const mentioned = new Set([
+    ...advisedTags(plan),
+    ...plan.uncheckedComponents,
+    ...registered,
+  ]);
+  for (const tag of plan.resolvedTags.keys()) {
+    assert.ok(mentioned.has(tag), `${message}: ${tag} went unmentioned`);
+  }
+}
+
+test("planTagResolution: a component loaded in a way the scan can't read is never silent", async (t) => {
+  const cases: [string, string][] = [
+    [
+      "_includes/l.njk",
+      `<script type="module" src="https://cdn.jsdelivr.net/npm/${FORMKIT}/auro-{{ c }}/+esm"></script>`,
+    ],
+    [
+      "src/load.ts",
+      `const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/" + name;`,
+    ],
+    [
+      "public/index.html",
+      `<script type="module" src="https://cdn.jsdelivr.net/npm/${FORMKIT}@6/auro-radio/+esm"></script>`,
+    ],
+    ["src/alias.ts", `import "@auro/radio";`],
+    [
+      ".storybook/preview-head.html",
+      `<script src="https://unpkg.com/${FORMKIT}/auro-radio"></script>`,
+    ],
+    ["views/l.php", `<script src="<?= $cdn ?>/auro-radio.js"></script>`],
+  ];
+  for (const [file, text] of cases) {
+    for (const markup of [
+      "<seats-radio></seats-radio>",
+      "<auro-radio></auro-radio>",
+    ]) {
+      const cwd = await tempCwd(t);
+      await writeSource(
+        cwd,
+        "src/register.ts",
+        `import { AuroInput } from "${FORMKIT}/auro-input/class";
+         AuroInput.register("seats-input");`,
+      );
+      await writeSource(cwd, file, text);
+      await writeSource(cwd, "src/page.html", markup);
+      const plan = planTagResolution(FORMKIT_SET, {
+        scan: scanProject(
+          cwd,
+          FORMKIT_SET.map((c) => c.tagName),
+        ),
+        prefix: "seats-",
+      });
+      assertNoneSilent(plan, ["auro-input"], `${file} with ${markup}`);
+      if (markup.startsWith("<auro-")) {
+        assert.ok(
+          advisedTags(plan).includes("auro-radio"),
+          `${file}: the used default tag is advised`,
+        );
+      }
+    }
+  }
+});
+
+test("planTagResolution: config paths, links, prose and comments that name formkit or its tags advise nothing", async (t) => {
+  const cwd = await tempCwd(t);
+  await writeSource(
+    cwd,
+    "src/a.ts",
+    `import { AuroInput } from "${FORMKIT}/auro-input/class";
+     AuroInput.register("seats-input");`,
+  );
+  await writeSource(
+    cwd,
+    "jest.config.js",
+    `module.exports = { moduleNameMapper: { "^${FORMKIT}/(.*)$": "<rootDir>/node_modules/${FORMKIT}/$1" } };`,
+  );
+  await writeSource(
+    cwd,
+    "tailwind.config.js",
+    `export default { content: ["./src/**/*.ts", "./node_modules/${FORMKIT}/**/*.js"] };`,
+  );
+  await writeSource(
+    cwd,
+    "vite.config.ts",
+    `export default { plugins: [viteStaticCopy({ targets: [{ src: "node_modules/${FORMKIT}", dest: "auro" }] })] };`,
+  );
+  await writeSource(
+    cwd,
+    "src/About.tsx",
+    `export const A = () => <a href="https://www.npmjs.com/package/${FORMKIT}">The auro-radio docs</a>;`,
+  );
+  await writeSource(
+    cwd,
+    "_includes/l.njk",
+    `{# TODO: use <auro-radio> from "${FORMKIT}" #}<p>Built with ${FORMKIT}.</p>`,
+  );
+  await writeSource(
+    cwd,
+    "views/l.hbs",
+    "{{!-- <auro-datepicker> --}}<seats-input></seats-input>",
+  );
+  await writeSource(
+    cwd,
+    "index.html",
+    `<!-- <auro-radio-group></auro-radio-group> -->\n<script type="module">\n  // import "${FORMKIT}";\n  /* <auro-radio> */\n</script>`,
+  );
+  await writeSource(
+    cwd,
+    "src/docs/Intro.mdx",
+    'Use `<auro-radio>`.\n\n```js\nimport "' + FORMKIT + '";\n```\n',
+  );
+  await writeSource(cwd, "README.md", "<auro-radio></auro-radio>");
+  await writeSource(
+    cwd,
+    "src/tags.ts",
+    `export const tags = { "auro-radio": "seats-radio" };`,
+  );
+  const plan = planTagResolution(FORMKIT_SET, {
+    scan: scanProject(
+      cwd,
+      FORMKIT_SET.map((c) => c.tagName),
+    ),
+    prefix: "seats-",
+  });
+  assert.deepEqual(plan.reconciliationWarnings, []);
+  assert.deepEqual(plan.uncheckedComponents, [
+    "auro-radio",
+    "auro-radio-group",
+    "auro-datepicker",
+  ]);
+});
+
+test("scanProject reads imports in the inline scripts of HTML and Astro files", async (t) => {
   const cwd = await tempCwd(t);
   await writeSource(cwd, "src/main.ts", `import "${BUTTON}";`);
   await writeSource(
@@ -816,19 +1169,31 @@ test("scanProject counts Auro references in HTML and Astro markup as use", async
   await writeSource(
     cwd,
     "src/pages/index.astro",
-    `---\nimport "${FORMKIT}/auro-radio";\n---\n<auro-radio></auro-radio>`,
+    `---\nimport "${FORMKIT}/auro-radio";\n---\n<seats-radio></seats-radio>`,
   );
+  await writeSource(
+    cwd,
+    "_includes/l.njk",
+    `<script type="module">import "${FORMKIT}/{{ c }}";</script>`,
+  );
+  const scan = scanProject(cwd);
+  assert.deepEqual([...(scan.importedModules ?? [])].sort(), [
+    BUTTON,
+    `${FORMKIT}/auro-input`,
+    `${FORMKIT}/auro-radio`,
+  ]);
   const plan = planTagResolution(
     [component("auro-button", "AuroButton"), ...FORMKIT_SET],
-    { scan: scanProject(cwd), prefix: "seats-" },
+    { scan, prefix: "seats-" },
   );
   assert.deepEqual(advisedTags(plan), [
     "auro-button",
     "auro-input",
     "auro-radio",
     "auro-radio-group",
-    "auro-datepicker",
   ]);
+  // The CDN script and the template's import aren't read: unchecked, not silent.
+  assert.deepEqual(plan.uncheckedComponents, ["auro-datepicker"]);
 });
 
 test("planTagResolution: a computed import() counts as loading the package its fixed part names", () => {
@@ -874,16 +1239,179 @@ test("planTagResolution: a computed import() that stops partway through a packag
   ]);
 });
 
-test("planTagResolution: a computed path that names only the scope doesn't count as use", () => {
+test("planTagResolution: a computed path that names only the scope counts as loading every Auro package", () => {
+  const button = component("auro-button", "AuroButton");
   const scan = scanSource(
     "src/lazy.ts",
-    `import "./app.css";
+    `import "@aurodesignsystem/auro-formkit/auro-input";
      const m = import(\`@aurodesignsystem/\${name}\`);`,
   );
-  assert.deepEqual(scan.importedModules, ["./app.css", "@aurodesignsystem/*"]);
-  // Nothing names an installed package, so usage is unknown and all are advised.
-  const plan = planTagResolution(FORMKIT_SET, { scan, prefix: "seats-" });
-  assert.equal(advisedTags(plan).length, 4);
+  assert.deepEqual(scan.importedModules, [
+    "@aurodesignsystem/auro-formkit/auro-input",
+    "@aurodesignsystem/*",
+  ]);
+  // Even beside another Auro import, the scope-only loader could load any
+  // installed package, so none loses its advisory.
+  const plan = planTagResolution([button, ...FORMKIT_SET], {
+    scan,
+    prefix: "seats-",
+  });
+  assert.deepEqual(advisedTags(plan), [
+    "auro-button",
+    "auro-input",
+    "auro-radio",
+    "auro-radio-group",
+    "auro-datepicker",
+  ]);
+});
+
+test("planTagResolution: a computed path that stops where a package name begins counts as loading every Auro package", () => {
+  const button = component("auro-button", "AuroButton");
+  const scan = scanSource(
+    "src/lazy.tsx",
+    `import "${FORMKIT}/auro-input";
+     const a = import("https://cdn.jsdelivr.net/npm/" + name);
+     const b = import(\`https://esm.sh/v135/\${name}\`);
+     const c = import("npm:" + name);
+     const d = require("../node_modules/" + name);
+     const e = import(\`https://ga.jspm.io/npm:\${name}\`);`,
+  );
+  assert.deepEqual(scan.importedModules, [
+    `${FORMKIT}/auro-input`,
+    "https://cdn.jsdelivr.net/npm/*",
+    "https://esm.sh/v135/*",
+    "npm:*",
+    "../node_modules/*",
+    "https://ga.jspm.io/npm:*",
+  ]);
+  for (const specifier of scan.importedModules ?? []) {
+    if (specifier === `${FORMKIT}/auro-input`) {
+      continue;
+    }
+    const plan = planTagResolution([button, ...FORMKIT_SET], {
+      scan: importsOnly(`${FORMKIT}/auro-input`, specifier),
+      prefix: "seats-",
+    });
+    assert.deepEqual(
+      advisedTags(plan),
+      [
+        "auro-button",
+        "auro-input",
+        "auro-radio",
+        "auro-radio-group",
+        "auro-datepicker",
+      ],
+      specifier,
+    );
+  }
+});
+
+test("planTagResolution: a computed path that stops at a package root that isn't one, or that no script loads, doesn't count", () => {
+  const scan = scanSource(
+    "src/lazy.ts",
+    `import "${FORMKIT}/auro-input";
+     const a = import("./pages/" + name);
+     const b = import(\`/\${name}\`);
+     const c = import(\`./@\${name}\`);
+     const s = require(\`@\${scope}/eslint-config\`);
+     const meta = fetch(\`https://unpkg.com/\${name}/package.json\`);
+     const link = "https://cdn.jsdelivr.net/npm/" + sheet;
+     const license = require(\`../node_modules/\${name}/package.json\`);
+     const meta2 = import(\`https://cdn.jsdelivr.net/npm/\${name}/package.json\`, { with: { type: "json" } });
+     img.src = \`https://cdn.jsdelivr.net/npm/\${iconPkg}/dist/logo.svg\`;
+     icon.src = "https://unpkg.com/" + iconPkg + "/icon.svg";
+     const d = import("https://cdn.jsdelivr.net/npm/${FORMKIT}/" + name);
+     const e = import("https://cdn.jsdelivr.net/gh/" + repo);
+     const content = [\`./node_modules/\${pkg}/**/*.js\`, "npm:" + script];
+     const page = "https://www.jsdelivr.com/package/npm/" + name;`,
+  );
+  const plan = planTagResolution(
+    [component("auro-button", "AuroButton"), ...FORMKIT_SET],
+    { scan, prefix: "seats-" },
+  );
+  // The formkit loader counts all of formkit, but nothing counts auro-button.
+  assert.deepEqual(advisedTags(plan), [
+    "auro-input",
+    "auro-radio",
+    "auro-radio-group",
+    "auro-datepicker",
+  ]);
+});
+
+test("scanSource: an import() path counts after a base variable, a script URL in a string doesn't", () => {
+  const scan = scanSource(
+    "src/load.ts",
+    `import "${FORMKIT}/auro-input";
+     const a = import(\`\${CDN}/${FORMKIT}@6/auro-radio/+esm\`);
+     const b = require(CDN + "/${FORMKIT}/auro-datepicker");
+     const c = import(CDN + (prod ? "/${BUTTON}@11/+esm" : "/${ICON}@8/" + file));
+     const d = import(\`\${CDN}/${FORMKIT}/\${name}/+esm?v=\${v}\`);
+     s.src = "https://cdn.jsdelivr.net/npm/${FORMKIT}/auro-select/+esm";
+     import pkg from "${FORMKIT}/package.json" with { type: "json" };
+     import source from "${FORMKIT}/auro-select?raw";
+     import url from "${BUTTON}?url";`,
+  );
+  assert.deepEqual(scan.importedModules, [
+    `${FORMKIT}/auro-input`,
+    `${FORMKIT}@6/auro-radio/+esm`,
+    `${FORMKIT}/auro-datepicker`,
+    `${BUTTON}@11/+esm`,
+    `${ICON}@8/*`,
+    `${FORMKIT}/*`,
+  ]);
+});
+
+test("planTagResolution: a computed path ending in a full package name also counts longer names", () => {
+  const flight = component("auro-flight", "AuroFlight", {
+    pkg: "@aurodesignsystem/auro-flight",
+    importPath: "@aurodesignsystem/auro-flight",
+  });
+  const flightline = component("auro-flightline", "AuroFlightline", {
+    pkg: "@aurodesignsystem/auro-flightline",
+    importPath: "@aurodesignsystem/auro-flightline",
+  });
+  const button = component("auro-button", "AuroButton");
+  const plan = planTagResolution([flight, flightline, button], {
+    scan: importsOnly("@aurodesignsystem/auro-flight*"),
+    prefix: "seats-",
+  });
+  assert.deepEqual(advisedTags(plan), ["auro-flight", "auro-flightline"]);
+});
+
+test("planTagResolution: a computed subpath cut short counts every component it could name", () => {
+  const plan = planTagResolution(FORMKIT_SET, {
+    scan: importsOnly(`${FORMKIT}/auro-rad*`),
+    prefix: "seats-",
+  });
+  assert.deepEqual(advisedTags(plan), ["auro-radio", "auro-radio-group"]);
+  const complete = planTagResolution(FORMKIT_SET, {
+    scan: importsOnly(`${FORMKIT}/auro-radio/*`),
+    prefix: "seats-",
+  });
+  assert.deepEqual(
+    advisedTags(complete),
+    ["auro-radio", "auro-radio-group"],
+    "a segment followed by / is complete",
+  );
+});
+
+test("scanSource: re-exports count as loading a module, an export type declaration doesn't", () => {
+  const scan = scanSource(
+    "src/index.ts",
+    `export * from "@aurodesignsystem/auro-formkit/auro-input";
+     export { AuroRadio } from "@aurodesignsystem/auro-formkit/auro-radio/class";
+     export * as dp from "@aurodesignsystem/auro-formkit/auro-datepicker";
+     export type { AuroSelect } from "@aurodesignsystem/auro-formkit/auro-select";
+     export { type AuroCheckbox } from "@aurodesignsystem/auro-formkit/auro-checkbox";`,
+  );
+  assert.deepEqual(scan.importedModules, [
+    "@aurodesignsystem/auro-formkit/auro-input",
+    "@aurodesignsystem/auro-formkit/auro-radio/class",
+    "@aurodesignsystem/auro-formkit/auro-datepicker",
+    // Inline `type` specifiers still count: under `verbatimModuleSyntax` the
+    // module is kept, so the safe reading is that it loads.
+    "@aurodesignsystem/auro-formkit/auro-checkbox",
+  ]);
 });
 
 test("scanSource: a concatenation of fixed strings is a complete path", () => {
@@ -951,6 +1479,50 @@ test("scanProject reads imports from Vue, .mts and .cts files", async (t) => {
     `${FORMKIT}/auro-datepicker`,
     `${FORMKIT}/auro-input/class`,
     `${FORMKIT}/auro-radio`,
+  ]);
+});
+
+test("scanProject reads .storybook and .vitepress, but not other dot directories or the VitePress cache", async (t) => {
+  const cwd = await tempCwd(t);
+  await writeSource(
+    cwd,
+    ".storybook/preview.ts",
+    `import "${FORMKIT}/auro-input";`,
+  );
+  await writeSource(
+    cwd,
+    ".storybook/preview-head.html",
+    `<script type="module">import "${BUTTON}";</script>`,
+  );
+  await writeSource(
+    cwd,
+    "packages/ui/.storybook/main.ts",
+    `export const m = () => import("${FORMKIT}/auro-select");`,
+  );
+  await writeSource(
+    cwd,
+    ".vitepress/theme/index.mts",
+    `import "${FORMKIT}/auro-radio";`,
+  );
+  await writeSource(
+    cwd,
+    ".vitepress/theme/Layout.vue",
+    `<script setup>import "${FORMKIT}/auro-datepicker";</script>`,
+  );
+  for (const generated of [
+    ".vitepress/cache/deps/auro.js",
+    ".git/hooks/pre-commit.js",
+    ".next/server/app.js",
+    ".claude/worktrees/other/src/a.ts",
+  ]) {
+    await writeSource(cwd, generated, `import "${FORMKIT}";`);
+  }
+  assert.deepEqual([...(scanProject(cwd).importedModules ?? [])].sort(), [
+    BUTTON,
+    `${FORMKIT}/auro-datepicker`,
+    `${FORMKIT}/auro-input`,
+    `${FORMKIT}/auro-radio`,
+    `${FORMKIT}/auro-select`,
   ]);
 });
 

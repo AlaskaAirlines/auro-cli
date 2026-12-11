@@ -156,6 +156,59 @@ test("migrateToFormkit rewrites imports inside a Svelte <script> block", async (
   assert.equal(report.rewriteCount, 1);
 });
 
+test("migrateToFormkit rewrites imports in .vue, .mts, .cts and .storybook files", async (t) => {
+  const cwd = await tempCwd(t);
+  await writePackageJson(cwd, {
+    dependencies: { "@aurodesignsystem/auro-input": "^9.0.0" },
+  });
+  const vue = await writeSource(
+    cwd,
+    "src/Form.vue",
+    [
+      `<script setup lang="ts">`,
+      `import "@aurodesignsystem/auro-input";`,
+      "</script>",
+      "<template><auro-input></auro-input></template>",
+    ].join("\n"),
+  );
+  const mts = await writeSource(
+    cwd,
+    "src/input.mts",
+    `import { AuroInput } from "@aurodesignsystem/auro-input";`,
+  );
+  const cts = await writeSource(
+    cwd,
+    "src/input.cts",
+    `const { AuroInput } = require("@aurodesignsystem/auro-input");`,
+  );
+  const story = await writeSource(
+    cwd,
+    ".storybook/preview.ts",
+    `import "@aurodesignsystem/auro-input";`,
+  );
+
+  const report = migrateToFormkit(cwd, detectLegacyFormkit(cwd));
+
+  for (const file of [vue, mts, cts, story]) {
+    assert.match(
+      await read(file),
+      /"@aurodesignsystem\/auro-formkit\/auro-input"/,
+    );
+  }
+  assert.match(
+    await read(vue),
+    /<auro-input>/,
+    "template markup is left untouched",
+  );
+  assert.equal(report.rewriteCount, 4);
+  assert.deepEqual([...report.filesChanged].sort(), [
+    ".storybook/preview.ts",
+    "src/Form.vue",
+    "src/input.cts",
+    "src/input.mts",
+  ]);
+});
+
 test("migrateToFormkit leaves deep imports untouched and reports them", async (t) => {
   const cwd = await tempCwd(t);
   await writePackageJson(cwd, {
