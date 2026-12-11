@@ -676,7 +676,7 @@ function registeredDeclarations(
  * Doesn't check that the file exists, since the build may not have written it
  * yet. Returns `undefined` when `package.json` can't be read or names no entry.
  */
-function rootEntryTypes(cwd: string): string | undefined {
+export function rootEntryTypes(cwd: string): string | undefined {
   let pkg: Record<string, unknown>;
   try {
     pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"));
