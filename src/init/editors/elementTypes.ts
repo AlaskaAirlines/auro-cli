@@ -1,8 +1,8 @@
 /**
  * Build the DOM element types (`auro-types/auro-elements.d.ts`): each registered
  * tag added to `HTMLElementTagNameMap`, so `document.querySelector("myapp-button")`
- * and `document.createElement("myapp-button")` return the component class rather
- * than a plain `Element` or `HTMLElement`. Pure:
+ * and `document.createElement("myapp-button")` return an element typed as the
+ * component class rather than a plain `Element` or `HTMLElement`. Pure:
  * `(components, resolvedTags) → EditorArtifact | null`.
  *
  * `init` writes it whenever it writes the JSX or Svelte types, which wire

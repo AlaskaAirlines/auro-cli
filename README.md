@@ -132,14 +132,14 @@ In watch mode, a docs failure is reported but doesn't stop the watcher or the de
 
 #### `auro cem-check [path]`
 
-Checks a component's Custom Elements Manifest (default: `./custom-elements.json`) against the CEM contract, the rules a manifest has to meet for `auro init`, `auro component` and AI tools to read it correctly. Run it in a component repo after `auro docs --cem` or `auro build`.
+Checks a component's Custom Elements Manifest (default: `./custom-elements.json`) against the CEM contract, the rules a manifest has to meet for `auro init`, `auro component`, and AI tools to read it correctly. Run it in a component repo after `auro docs --cem` or `auro build`.
 
 - `--json`: write the findings to stdout as a JSON array. Progress and errors go to stderr, so stdout holds only the JSON.
 - `--strict`: treat warnings as errors, so any finding fails the check.
 
 It runs three kinds of check:
 
-- **Manifest rules**: required names and schema version; types that parse and are valid TypeScript (errors), and types precise enough for editors to complete (`string` literals not widened by a bare `string`, enumerated attributes like `variant` typed as a union); lowercase attribute names; missing descriptions; deprecations that aren't flagged with `@deprecated` or don't say what to use instead; private members that leak into autocomplete as attributes; custom events with no detail type (a bare `CustomEvent`, or no type at all on an event that isn't a native DOM event); and elements `auro-form` collects values from that don't declare a `name` attribute.
+- **Manifest rules**: required names and schema version; types that parse and are valid TypeScript (errors), and types precise enough for editors to complete (`string` literals not widened by a bare `string`, enumerated attributes, such as `variant`, typed as a union); lowercase attribute names; missing descriptions; deprecations that aren't flagged with `@deprecated` or don't say what to use instead; private members that leak into autocomplete as attributes; custom events with no detail type (a bare `CustomEvent`, or no type at all on an event that isn't a native DOM event); and elements `auro-form` collects values from that don't declare a `name` attribute.
 - **Generation smoke**: builds the JSX and Svelte type declarations `auro init` would write from the manifest and compiles them with `tsc`. This is the path an app takes, so a manifest that passes the rules but still breaks the generated types fails here.
 - **Source rules**: reads the JSDoc in each source file the manifest lists, for problems the manifest alone can't show, such as a redundant `@default false` on a boolean property.
 
@@ -281,7 +281,7 @@ Exit codes: `0` when the analysis ran, `1` with `--enforce` when the outcome is 
 
 Run in an app that uses Auro. It finds the Auro components installed in `node_modules` and writes files that tell AI assistants and editors how to use them, with the tag names your app actually registers.
 
-- `--prefix <prefix>`: tag prefix for components your app doesn't already register, e.g. `--prefix myapp-` grounds `auro-button` as `<myapp-button>`.
+- `--prefix <prefix>`: tag prefix for components your app doesn't already register. For example, `--prefix myapp-` grounds `auro-button` as `<myapp-button>`.
 - `--non-interactive`: never prompt. Needs `--prefix` when a tag can't be worked out otherwise. Also on when stdin isn't a terminal or `CI` is set.
 - `--yes`: same as `--non-interactive`, and also fixes `.gitignore` without asking (see below).
 - `--offline`: skip the check for newer component releases, so the run makes no network calls.
@@ -309,11 +309,11 @@ auro init --prefix myapp-
 | VS Code HTML completions and hover | `.vscode/auro.html-custom-data.json`, registered in `.vscode/settings.json` | the project has a `.vscode/` folder |
 | CSS `::part()` snippets | `.vscode/auro.code-snippets` | the project has a `.vscode/` folder |
 | JSX/React types | `auro-types/auro-jsx.d.ts` | `tsconfig.json` sets `compilerOptions.jsx`, or `react` is a dependency |
-| Svelte types | `auro-types/auro-svelte.d.ts` | `svelte` is a dependency, or there's a `svelte.config.*` |
+| Svelte types | `auro-types/auro-svelte.d.ts` | `svelte` is a dependency, or a `svelte.config.*` file exists |
 
-With either the JSX or the Svelte types on, `auro init` also writes `auro-types/auro-elements.d.ts`. It adds each tag to `HTMLElementTagNameMap`, so `document.querySelector("myapp-button")` returns the component's class. The JSX types work in Solid with no further setup.
+With either the JSX or the Svelte types on, `auro init` also writes `auro-types/auro-elements.d.ts`. It adds each tag to `HTMLElementTagNameMap`, so `document.querySelector("myapp-button")` returns an element typed as the component's class instead of a plain `Element`. The JSX types work in Solid with no further setup.
 
-The JSX and Svelte types type-check your use of Auro tags (unknown attributes, wrong values) once `auro-types/` is in your TypeScript program. With no `tsconfig.json` or `jsconfig.json`, or one that sets neither `include` nor `files`, it already is. Otherwise `auro init` adds `"auro-types"` to `include`. When the root `tsconfig.json` only references other configs, as in Vite's `react-ts` and `svelte-ts` templates, the entry goes into the referenced config that includes `src/` (`tsconfig.app.json`), and the root is left alone. If `auro init` can't tell which config that is, or can't safely edit one, it changes nothing and prints the line to add by hand. Existing `settings.json` and `tsconfig.json` files keep their comments and other settings.
+The JSX and Svelte types type-check your use of Auro tags (unknown attributes, wrong values) once `auro-types/` is in your TypeScript program. With no `tsconfig.json` or `jsconfig.json`, or one that sets neither `include` nor `files`, it already is. Otherwise `auro init` adds `"auro-types"` to `include`. When the root `tsconfig.json` only references other configs, as in Vite's `react-ts` and `svelte-ts` templates, the entry goes into the referenced config that includes `src/` (`tsconfig.app.json`). The only change to the root is removing an `"auro-types"` entry an earlier `auro init` added there, because it breaks `tsc -b`. If `auro init` can't tell which config should carry the entry, or can't safely edit one, it doesn't add the entry anywhere and prints the line to add by hand. Existing `settings.json` and `tsconfig.json` files keep their comments and other settings.
 
 **Other things it does.**
 

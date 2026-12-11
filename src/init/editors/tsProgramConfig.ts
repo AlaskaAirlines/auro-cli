@@ -13,8 +13,9 @@
  * source, `tsconfig.node.json` for `vite.config.ts`). An `include` added to that
  * root breaks `tsc -b` (TS6306/TS6310) and never reaches the app's program, so the
  * entry has to go into the referenced config that covers the app source instead.
- * When no single referenced config clearly covers it, nothing is edited and the
- * caller warns with the manual step — unless a root-level referenced config
+ * When no single referenced config clearly covers it, the entry isn't added
+ * anywhere and the caller warns with the manual step (the write side still removes
+ * an entry an earlier run left on the solution root, since it breaks `tsc -b`) — unless a root-level referenced config
  * already lists the entry (the developer did the manual step on an earlier run),
  * in which case that config is the target and there is nothing left to do.
  */
