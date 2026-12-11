@@ -33,7 +33,17 @@ Run `auro <command> --help` for options on any command. Defaults are shown where
 | `auro dev` | Runs the dev server for a component. |
 | `auro build` | Builds a component. |
 | `auro docs` | Generates API docs from the Custom Elements Manifest. |
+| `auro cem-check` | Checks a component's Custom Elements Manifest against the CEM contract. |
 | `auro test` | Runs the web test runner. |
+
+**AI assistant context** (run these in an app that uses Auro)
+
+| Command | Does |
+|---------|------|
+| `auro init` | Writes AI grounding files and editor IntelliSense for the installed Auro components. |
+| `auro context` | Prints an AI-ready overview of the Auro Design System. |
+| `auro cem` | Aggregates every published component's manifest into one file. |
+| `auro component <name>` | Looks up one component's API. |
 
 **Repo maintenance**
 
@@ -117,6 +127,28 @@ In watch mode, a docs failure is reported but doesn't stop the watcher or the de
 
 - `docs/partials/customRegistration.md`
 - `apiExamples/custom.html`
+
+#### `auro cem-check [path]`
+
+Checks a component's Custom Elements Manifest (default: `./custom-elements.json`) against the CEM contract, the rules a manifest has to meet for `auro init`, `auro component` and AI tools to read it correctly. Run it in a component repo after `auro docs --cem` or `auro build`.
+
+- `--json`: write the findings to stdout as a JSON array. Progress and errors go to stderr, so stdout holds only the JSON.
+- `--strict`: treat warnings as errors, so any finding fails the check.
+
+It runs three kinds of check:
+
+- **Manifest rules**: required names and schema version; types that parse and are valid TypeScript (errors), and types precise enough for editors to complete (`string` literals not widened by a bare `string`, enumerated attributes like `variant` typed as a union); lowercase attribute names; missing descriptions; deprecations that aren't flagged with `@deprecated` or don't say what to use instead; and private members that leak into autocomplete as attributes.
+- **Generation smoke**: builds the JSX and Svelte type declarations `auro init` would write from the manifest and compiles them with `tsc`. This is the path an app takes, so a manifest that passes the rules but still breaks the generated types fails here.
+- **Source rules**: reads the JSDoc in each source file the manifest lists, for problems the manifest alone can't show, such as a redundant `@default false` on a boolean property.
+
+Each finding has a `rule` id, a `severity` (`error` or `warn`), the `element` and `path` it belongs to when there is one, and a `message`.
+
+```bash
+auro cem-check
+auro cem-check dist/custom-elements.json --json
+```
+
+Exit codes: `0` when there are no errors, `1` when there is an error (or, with `--strict`, a warning), or when the file can't be read or isn't a manifest.
 
 #### `auro test`
 
@@ -242,6 +274,50 @@ The JSON starts with `required` and `reasons`, followed by `declared`, `outcome`
 Exit codes: `0` when the analysis ran, `1` with `--enforce` when the outcome is `fail`, `2` when the analysis couldn't run (an unknown ref, a head that won't build, or no commit-analyzer installed in the repo).
 
 ### AI assistant context
+
+#### `auro init`
+
+Run in an app that uses Auro. It finds the Auro components installed in `node_modules` and writes files that tell AI assistants and editors how to use them, with the tag names your app actually registers.
+
+- `--prefix <prefix>`: tag prefix for components your app doesn't already register, e.g. `--prefix myapp-` grounds `auro-button` as `<myapp-button>`.
+- `--non-interactive`: never prompt. Needs `--prefix` when a tag can't be worked out otherwise. Also on when stdin isn't a terminal or `CI` is set.
+- `--yes`: same as `--non-interactive`, and also fixes `.gitignore` without asking (see below).
+- `--offline`: skip the check for newer component releases, so the run makes no network calls.
+- `--vscode` / `--no-vscode`, `--jsx` / `--no-jsx`, `--svelte` / `--no-svelte`, `--css-snippets` / `--no-css-snippets`: turn an editor target on or off (default: detected, see below).
+- `--reset`: remove everything earlier `auro init` runs added (see below).
+
+```bash
+auro init --prefix myapp-
+```
+
+**Files it writes.** Commit them, so your team and CI get the same results.
+
+| File | What it's for |
+| --- | --- |
+| `AGENTS.md` | Grounding for AI assistants: each installed component, its tag, how to import and register it, and its API. If the file already exists, `auro init` adds an Auro section between markers and leaves the rest alone. Re-running updates only that section. |
+| `CLAUDE.md` | Points Claude Code at `AGENTS.md` (`@AGENTS.md`). An existing file gets the same Auro section treatment. |
+| `auro.config.json` | Records each component's tag and your editor-target choices, so later runs, including in CI, give the same result without prompting. |
+
+**Tag names.** Each component's tag comes from, in order: `auro.config.json`; a `register('<tag>')` call already in your source; or the default prefix (`--prefix`, or a prompt). An interactive run also lets you rename individual tags. When a grounded tag doesn't match what your source registers, or a component falls back to a bare `auro-*` tag, a warning banner says so.
+
+**Editor targets.** On the first run, each target defaults to what the project looks like, and an interactive run asks you to confirm. The choice is saved in `auro.config.json`.
+
+| Target | Files | On by default when |
+| --- | --- | --- |
+| VS Code HTML completions and hover | `.vscode/auro.html-custom-data.json`, registered in `.vscode/settings.json` | the project has a `.vscode/` folder |
+| CSS `::part()` snippets | `.vscode/auro.code-snippets` | the project has a `.vscode/` folder |
+| JSX/React types | `auro-types/auro-jsx.d.ts` | `tsconfig.json` sets `compilerOptions.jsx`, or `react` is a dependency |
+| Svelte types | `auro-types/auro-svelte.d.ts` | `svelte` is a dependency, or there's a `svelte.config.*` |
+
+The JSX and Svelte types type-check your use of Auro tags (unknown attributes, wrong values) once `auro-types/` is in your TypeScript program. With no `tsconfig.json` or `jsconfig.json`, or one that sets neither `include` nor `files`, it already is. Otherwise `auro init` adds `"auro-types"` to `include`. When the root `tsconfig.json` only references other configs, as in Vite's `react-ts` and `svelte-ts` templates, the entry goes into the referenced config that includes `src/` (`tsconfig.app.json`), and the root is left alone. If `auro init` can't tell which config that is, or can't safely edit one, it changes nothing and prints the line to add by hand. Existing `settings.json` and `tsconfig.json` files keep their comments and other settings.
+
+**Other things it does.**
+
+- If git would ignore a file it wrote, a banner lists the file. An interactive run offers to add `.gitignore` entries that keep it tracked; `--yes` adds them without asking. Otherwise it only warns.
+- If the app uses a standalone form package that now ships in `@aurodesignsystem/auro-formkit`, an interactive run offers to migrate it, which edits `package.json` and rewrites the imports. A non-interactive run only tells you. After migrating, run `npm install` and `auro init` again.
+- Any installed component that's behind its latest release is listed on stderr. `--offline` skips this check.
+
+**Reset.** `auro init --reset` lists what it will remove, asks for confirmation (unless the run is non-interactive), and then removes the files above and the entries it added to `.vscode/settings.json` and the TypeScript configs. `AGENTS.md` and `CLAUDE.md` are deleted only when the Auro section is all that's in them; otherwise only the section comes out. It doesn't undo an `auro-formkit` migration; use git for that.
 
 #### `auro context`
 

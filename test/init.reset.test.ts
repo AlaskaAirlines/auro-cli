@@ -492,3 +492,39 @@ test("applyReset keeps settings.json (only un-merges) when it holds other keys",
   assert.match(settings, /editor\.tabSize/, "user setting preserved");
   assert.doesNotMatch(settings, /auro\.html-custom-data/, "our entry removed");
 });
+
+test("applyReset un-merges a Vite split config: the app config and a root an earlier run edited", async (t: TestContext) => {
+  const cwd = await tempCwd(t);
+  const root = {
+    files: [],
+    references: [
+      { path: "./tsconfig.app.json" },
+      { path: "./tsconfig.node.json" },
+    ],
+  };
+  seed(
+    cwd,
+    "tsconfig.json",
+    `${JSON.stringify({ ...root, include: [TSCONFIG_INCLUDE_ENTRY] }, null, 2)}\n`,
+  );
+  seed(
+    cwd,
+    "tsconfig.app.json",
+    `${JSON.stringify({ include: ["src", TSCONFIG_INCLUDE_ENTRY] }, null, 2)}\n`,
+  );
+  const nodeConfig = `${JSON.stringify({ include: ["vite.config.ts"] }, null, 2)}\n`;
+  seed(cwd, "tsconfig.node.json", nodeConfig);
+
+  const plan = planReset(cwd);
+  assert.deepEqual(
+    plan.unmerges.map((u) => u.path),
+    ["tsconfig.json", "tsconfig.app.json"],
+  );
+  applyReset(cwd, plan);
+
+  assert.deepEqual(JSON.parse(read(cwd, "tsconfig.json")), root);
+  assert.deepEqual(JSON.parse(read(cwd, "tsconfig.app.json")), {
+    include: ["src"],
+  });
+  assert.equal(read(cwd, "tsconfig.node.json"), nodeConfig, "untouched");
+});

@@ -848,6 +848,137 @@ test("tsconfig wins over jsconfig when both exist", async (t) => {
   );
 });
 
+/** The root tsconfig.json Vite's react-ts and svelte-ts templates generate. */
+const VITE_ROOT_TSCONFIG = `${JSON.stringify(
+  {
+    files: [],
+    references: [
+      { path: "./tsconfig.app.json" },
+      { path: "./tsconfig.node.json" },
+    ],
+  },
+  null,
+  2,
+)}\n`;
+const VITE_NODE_TSCONFIG = `${JSON.stringify({ include: ["vite.config.ts"] }, null, 2)}\n`;
+
+/** Seed Vite's split tsconfig layout, with `appInclude` in tsconfig.app.json. */
+async function seedViteTsconfigs(
+  cwd: string,
+  appInclude: string[],
+  root: string = VITE_ROOT_TSCONFIG,
+): Promise<void> {
+  await writeFile(path.join(cwd, "tsconfig.json"), root);
+  await writeFile(
+    path.join(cwd, "tsconfig.app.json"),
+    JSON.stringify(
+      { compilerOptions: { jsx: "react-jsx" }, include: appInclude },
+      null,
+      2,
+    ),
+  );
+  await writeFile(path.join(cwd, "tsconfig.node.json"), VITE_NODE_TSCONFIG);
+}
+
+test("Vite split config: --jsx wires tsconfig.app.json and leaves the root alone", async (t) => {
+  const cwd = await tempCwd(t);
+  await installRealPackage(cwd, "auro-button");
+  await seedViteTsconfigs(cwd, ["src"]);
+  stubEditorRun(t, cwd);
+  const stderr = captureWrite(t, process.stderr);
+
+  await runInit({ prefix: "myapp-", jsx: true, offline: true });
+
+  assert.equal(
+    await readOutput(cwd, "tsconfig.json"),
+    VITE_ROOT_TSCONFIG,
+    "root left byte-for-byte untouched",
+  );
+  const app = JSON.parse(await readOutput(cwd, "tsconfig.app.json"));
+  assert.deepEqual(app.include, ["src", "auro-types"], "app config wired");
+  assert.equal(
+    await readOutput(cwd, "tsconfig.node.json"),
+    VITE_NODE_TSCONFIG,
+    "node config untouched",
+  );
+  const err = stderr();
+  assert.doesNotMatch(err, /⚠ .*tsconfig/u, "no tsconfig warning");
+  assert.doesNotMatch(
+    err,
+    /wiring is incomplete/u,
+    "no incomplete-wiring banner",
+  );
+
+  // A second run is a no-op: no duplicate entry, root still untouched.
+  await runInit({ prefix: "myapp-", jsx: true, offline: true });
+  const again = JSON.parse(await readOutput(cwd, "tsconfig.app.json"));
+  assert.deepEqual(again.include, ["src", "auro-types"]);
+  assert.equal(await readOutput(cwd, "tsconfig.json"), VITE_ROOT_TSCONFIG);
+});
+
+test("Vite split config: --svelte wires the src/** globbed tsconfig.app.json", async (t) => {
+  const cwd = await tempCwd(t);
+  await installRealPackage(cwd, "auro-button");
+  const include = ["src/**/*.ts", "src/**/*.js", "src/**/*.svelte"];
+  await seedViteTsconfigs(cwd, include);
+  stubEditorRun(t, cwd);
+  captureWrite(t, process.stderr);
+
+  await runInit({ prefix: "myapp-", svelte: true, offline: true });
+
+  assert.equal(await readOutput(cwd, "tsconfig.json"), VITE_ROOT_TSCONFIG);
+  const app = JSON.parse(await readOutput(cwd, "tsconfig.app.json"));
+  assert.deepEqual(app.include, [...include, "auro-types"]);
+});
+
+test("Vite split config: a root an earlier run edited is repaired", async (t) => {
+  const cwd = await tempCwd(t);
+  await installRealPackage(cwd, "auro-button");
+  // What the buggy release left behind: include ["auro-types"] on the root.
+  const broken = `${JSON.stringify(
+    { ...JSON.parse(VITE_ROOT_TSCONFIG), include: ["auro-types"] },
+    null,
+    2,
+  )}\n`;
+  await seedViteTsconfigs(cwd, ["src"], broken);
+  stubEditorRun(t, cwd);
+  captureWrite(t, process.stderr);
+
+  await runInit({ prefix: "myapp-", jsx: true, offline: true });
+
+  assert.deepEqual(
+    JSON.parse(await readOutput(cwd, "tsconfig.json")),
+    JSON.parse(VITE_ROOT_TSCONFIG),
+    "the root's stray include is removed",
+  );
+  const app = JSON.parse(await readOutput(cwd, "tsconfig.app.json"));
+  assert.deepEqual(app.include, ["src", "auro-types"]);
+});
+
+test("Vite split config: no config clearly covers src/ → nothing edited, names the files", async (t) => {
+  const cwd = await tempCwd(t);
+  await installRealPackage(cwd, "auro-button");
+  await seedViteTsconfigs(cwd, ["app"]);
+  const appBefore = await readOutput(cwd, "tsconfig.app.json");
+  stubEditorRun(t, cwd);
+  const stderr = captureWrite(t, process.stderr);
+
+  await runInit({ prefix: "myapp-", jsx: true, offline: true });
+
+  // The artifact is still written; no config is touched.
+  assert.match(
+    await readOutput(cwd, "auro-types/auro-jsx.d.ts"),
+    /myapp-button/u,
+  );
+  assert.equal(await readOutput(cwd, "tsconfig.json"), VITE_ROOT_TSCONFIG);
+  assert.equal(await readOutput(cwd, "tsconfig.app.json"), appBefore);
+  assert.equal(await readOutput(cwd, "tsconfig.node.json"), VITE_NODE_TSCONFIG);
+  const err = stderr();
+  assert.match(err, /tsconfig\.json only references other configs/u);
+  assert.match(err, /tsconfig\.app\.json or tsconfig\.node\.json/u);
+  assert.match(err, /by hand/u);
+});
+
 test("--svelte writes the Svelte types artifact", async (t) => {
   const cwd = await tempCwd(t);
   await installRealPackage(cwd, "auro-button");

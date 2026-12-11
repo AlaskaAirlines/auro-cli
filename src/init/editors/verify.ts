@@ -34,6 +34,7 @@ import {
   VSCODE_DIR,
   VSCODE_SETTINGS_FILENAME,
 } from "#init/editors/layout.js";
+import { resolveTsProgramConfig } from "#init/editors/tsProgramConfig.js";
 
 /** Outcome of a {@link verifyEditorWiring} pass. */
 export interface EditorWiringVerdict {
@@ -91,42 +92,44 @@ function settingsHasPointer(cwd: string): boolean {
 }
 
 /**
- * True when the framework-types dir is on the TypeScript program: either no
- * `tsconfig.json`/`jsconfig.json` exists (the default glob already covers the
- * non-dotted `auro-types/`), or the first one that exists lists the entry in its
- * `include` array. A `files`-only or wrong-typed `include` config counts as "not
- * wired" — the writer would have had to add it, so its absence is a real gap.
+ * Why the framework-types dir is **not** on the TypeScript program, or `null` when
+ * it is. It is on the program when no `tsconfig.json`/`jsconfig.json` exists (the
+ * default glob already covers the non-dotted `auro-types/`), or when the config
+ * {@link resolveTsProgramConfig} picks lists the entry in its `include` array. A
+ * `files`-only or wrong-typed `include` config counts as "not wired" — the writer
+ * would have had to add it, so its absence is a real gap. So does a
+ * solution-style root whose app config couldn't be picked.
  */
-function tsProgramIncludesTypes(cwd: string): boolean {
-  for (const configRel of ["tsconfig.json", "jsconfig.json"]) {
-    const contents = readOrNull(path.join(cwd, configRel));
-    if (contents === null) {
-      continue;
-    }
-    const data = parseJsonc(contents, [], { allowTrailingComma: true }) as
-      | Record<string, unknown>
-      | undefined;
-    // Only the first existing config is authoritative (matches the writer's
-    // branch selection in `mergeTsconfigInclude`).
-    const include = data?.[TSCONFIG_INCLUDE_KEY];
-    if (Array.isArray(include)) {
-      // Branch 1: include array — wired iff it lists the entry.
-      return include.includes(TSCONFIG_INCLUDE_ENTRY);
-    }
-    if (include !== undefined) {
-      // Branch 4a: wrong-typed include — the writer refuses, so it's not wired.
-      return false;
-    }
-    if ("files" in (data ?? {})) {
-      // Branch 2: `files` suppresses the default glob, so an include is
-      // required; its absence here is a real gap.
-      return false;
-    }
-    // Branch 3: neither key — the default glob already covers `auro-types/`.
-    return true;
+function tsProgramGap(cwd: string): string | null {
+  const resolved = resolveTsProgramConfig(cwd);
+  if (resolved.rootRel === null) {
+    // Neither config exists — the default include glob picks up `auro-types/`.
+    return null;
   }
-  // Neither config exists — the default include glob picks up `auro-types/`.
-  return true;
+  if (resolved.targetRel === null) {
+    return `${TSCONFIG_INCLUDE_ENTRY} is not on the TypeScript program: ${resolved.rootRel} only references other configs, and none was picked to carry it.`;
+  }
+  const configRel = resolved.targetRel;
+  const contents = readOrNull(toAbsolute(cwd, configRel));
+  const data = parseJsonc(contents ?? "", [], { allowTrailingComma: true }) as
+    | Record<string, unknown>
+    | undefined;
+  const include = data?.[TSCONFIG_INCLUDE_KEY];
+  let wired: boolean;
+  if (Array.isArray(include)) {
+    // Branch 1: include array — wired iff it lists the entry.
+    wired = include.includes(TSCONFIG_INCLUDE_ENTRY);
+  } else if (include !== undefined) {
+    // Branch 4a: wrong-typed include — the writer refuses, so it's not wired.
+    wired = false;
+  } else {
+    // Branch 2: `files` suppresses the default glob, so an include is required.
+    // Branch 3: neither key — the default glob already covers `auro-types/`.
+    wired = !("files" in (data ?? {}));
+  }
+  return wired
+    ? null
+    : `${TSCONFIG_INCLUDE_ENTRY} is not on the TypeScript program (missing from "${TSCONFIG_INCLUDE_KEY}" in ${configRel}).`;
 }
 
 /**
@@ -160,10 +163,11 @@ export function verifyEditorWiring(
     inconsistencies.push(`${JSX_TYPES_PATH} is missing.`);
   }
   // A single include wires both TS targets — check it once when either is on.
-  if ((selection.svelte || selection.jsx) && !tsProgramIncludesTypes(cwd)) {
-    inconsistencies.push(
-      `${TSCONFIG_INCLUDE_ENTRY} is not on the TypeScript program (missing from "${TSCONFIG_INCLUDE_KEY}").`,
-    );
+  if (selection.svelte || selection.jsx) {
+    const gap = tsProgramGap(cwd);
+    if (gap !== null) {
+      inconsistencies.push(gap);
+    }
   }
 
   return { inconsistencies, markupDisabled: !selection.vscode };
