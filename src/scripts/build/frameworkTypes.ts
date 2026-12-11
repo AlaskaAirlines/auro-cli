@@ -243,3 +243,60 @@ export function buildFrameworkTypes(manifest: CemManifest): string | undefined {
     dropUnexportedImports(jsxTypes, declaredNamesByTypePath(published)),
   )}${SVELTE_AUGMENTATION}`;
 }
+
+/** The framework types split into the types and the declarations that add the tags. */
+export interface SplitFrameworkTypes {
+  /**
+   * The imports and types, such as `CustomElements` and `AuroButtonProps`,
+   * with no declaration that adds a tag.
+   */
+  types: string;
+  /**
+   * The `declare module` and `declare global` blocks that add each element's tag
+   * to the React, Preact, Solid, global JSX, and Svelte element maps.
+   */
+  tagDeclarations: string;
+  /** The names from `types` that `tagDeclarations` refers to. */
+  referencedTypes: string[];
+}
+
+/** The start of the first block that adds the tags to a framework's element map. */
+const FIRST_TAG_DECLARATION = /^declare (?:module|global)\b/m;
+
+/** A type, interface, or class declared at the top level of the types. */
+const TOP_LEVEL_TYPE =
+  /^(?:export\s+)?(?:declare\s+)?(?:type|interface|class)\s+([A-Za-z_$][\w$]*)/gm;
+
+/**
+ * Splits the output of {@link buildFrameworkTypes} at its first `declare module`
+ * or `declare global` block. Every type comes before the blocks, so the types
+ * can ship from a file that adds no tag, and the blocks from one that only an
+ * app registering the default tags loads.
+ *
+ * Returns `undefined` when the contents have no such block.
+ */
+export function splitTagDeclarations(
+  contents: string,
+): SplitFrameworkTypes | undefined {
+  const start = contents.search(FIRST_TAG_DECLARATION);
+  if (start === -1) {
+    return undefined;
+  }
+  const types = contents.slice(0, start).trimEnd();
+  const tagDeclarations = contents.slice(start).trim();
+  const declared = new Set(
+    [...types.matchAll(TOP_LEVEL_TYPE)].map((match) => match[1]),
+  );
+  const referencedTypes = [...declared]
+    .filter((name) =>
+      new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`).test(
+        tagDeclarations,
+      ),
+    )
+    .sort();
+  return {
+    types: `${types}\n`,
+    tagDeclarations: `${tagDeclarations}\n`,
+    referencedTypes,
+  };
+}
