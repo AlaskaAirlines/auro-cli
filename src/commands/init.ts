@@ -41,6 +41,7 @@ import ora from "ora";
 import { type AuroConfig, CONFIG_FILENAME } from "#init/config.js";
 import {
   detectEditorSignals,
+  detectSvelte,
   EDITOR_TARGETS,
   type EditorSelection,
   type EditorTarget,
@@ -50,7 +51,7 @@ import {
   type EditorWriteReport,
   writeEditorArtifacts,
 } from "#init/editors/write.js";
-import { groundingFiles } from "#init/generator.js";
+import { type AgentsMdOptions, groundingFiles } from "#init/generator.js";
 import { findIgnored, unignore } from "#init/gitignore.js";
 import {
   type GroundingDecision,
@@ -457,10 +458,11 @@ async function planGroundingWrites(
   cwd: string,
   components: ResolvedComponent[],
   resolvedTags: ReadonlyMap<string, string>,
+  options: AgentsMdOptions,
 ): Promise<GroundingDecision[]> {
   const shareOneFile = groundingFilesShareOneFile(cwd);
   const decisions: GroundingDecision[] = [];
-  for (const file of groundingFiles(components, resolvedTags)) {
+  for (const file of groundingFiles(components, resolvedTags, options)) {
     if (shareOneFile && file.filename === CLAUDE_FILENAME) {
       decisions.push({
         filename: file.filename,
@@ -656,11 +658,13 @@ export async function runInit(options: InitOptions): Promise<void> {
   plan.config.init.editors = editorSelection;
 
   // Existing CLAUDE.md/AGENTS.md content is the team's own: add an Auro section
-  // to it rather than overwrite it.
+  // to it rather than overwrite it. AGENTS.md gets the Svelte notes when the
+  // project uses Svelte: it's detected, or the team turned on the Svelte types.
   const groundingWrites = await planGroundingWrites(
     cwd,
     components,
     plan.resolvedTags,
+    { svelte: detectSvelte(cwd) || editorSelection.svelte },
   );
 
   const writeSpinner = ora("Writing generated files...").start();

@@ -1166,6 +1166,9 @@ network):
 - `auro-types/auro-jsx.d.ts` — its `import type { … }` specifiers resolved to the
   **installed** packages so they type-check from the consumer's `node_modules`.
 - `auro-types/auro-svelte.d.ts` — self-contained (no class imports).
+- `auro-types/auro-elements.d.ts` — written with either of the two above. Adds each
+  registered tag to `HTMLElementTagNameMap` as an inline `import("<pkg>").Class`
+  type, so `document.querySelector("<tag>")` returns the class.
 - `.vscode/auro.code-snippets` — CSS `::part()` snippets, **auto-discovered** by VS
   Code (no `settings.json` entry). Written only when at least one installed component
   has `cssParts`; an all-partless install writes no file even with the target enabled.

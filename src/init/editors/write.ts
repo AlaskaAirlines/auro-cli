@@ -22,6 +22,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { buildCssSnippets } from "#init/editors/cssSnippets.js";
 import type { EditorSelection } from "#init/editors/detect.js";
+import { buildElementTypes } from "#init/editors/elementTypes.js";
 import { buildHtmlCustomData } from "#init/editors/htmlCustomData.js";
 import { buildJsxTypes } from "#init/editors/jsxTypes.js";
 import {
@@ -137,6 +138,15 @@ export async function writeEditorArtifacts(
     written.push(
       await writeArtifact(cwd, buildSvelteTypes(components, resolvedTags)),
     );
+  }
+
+  // Either target wires auro-types/ into the TypeScript program, so the
+  // element types (HTMLElementTagNameMap) ride along with whichever is on.
+  if (selection.jsx || selection.svelte) {
+    const artifact = buildElementTypes(components, resolvedTags);
+    if (artifact) {
+      written.push(await writeArtifact(cwd, artifact));
+    }
   }
 
   // CSS `::part()` snippets are write-only: VS Code auto-discovers the

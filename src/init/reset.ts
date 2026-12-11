@@ -36,6 +36,7 @@ import { parse as parseJsonc } from "jsonc-parser";
 import { CONFIG_FILENAME } from "#init/config.js";
 import {
   CSS_SNIPPETS_PATH,
+  ELEMENT_TYPES_PATH,
   FRAMEWORK_TYPES_DIR,
   HTML_CUSTOM_DATA_PATH,
   JSX_TYPES_PATH,
@@ -147,6 +148,7 @@ const UNCONDITIONAL_ARTIFACTS = [
   CSS_SNIPPETS_PATH,
   JSX_TYPES_PATH,
   SVELTE_TYPES_PATH,
+  ELEMENT_TYPES_PATH,
 ] as const;
 
 /** Why a grounding file with broken section markers is left alone. */

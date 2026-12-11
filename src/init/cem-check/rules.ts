@@ -67,6 +67,47 @@ export const ENUMERATED_ATTRS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The elements `auro-form` collects values from, by default tag: a copy of
+ * auro-formkit's `AuroForm.formElementTags` (`components/form/src/auro-form.js`).
+ * The form matches these by tag, or by an attribute named after the default tag
+ * for an element registered under a custom one, and keys each value by the
+ * element's `name` attribute. Update this list when that one changes.
+ */
+export const AURO_FORM_FIELD_TAGS: ReadonlySet<string> = new Set([
+  "auro-input",
+  "auro-select",
+  "auro-datepicker",
+  "auro-combobox",
+  "auro-checkbox-group",
+  "auro-radio-group",
+  "auro-counter-group",
+]);
+
+/**
+ * The events lib.dom's `HTMLElementEventMap` declares (TypeScript 5.9). An event
+ * with one of these names and no `type` is taken to be the native event, which
+ * has no `detail`; any other untyped event is a custom one.
+ */
+const NATIVE_EVENT_NAMES: ReadonlySet<string> = new Set(
+  `abort animationcancel animationend animationiteration animationstart auxclick
+  beforeinput beforematch beforetoggle blur cancel canplay canplaythrough change
+  click close compositionend compositionstart compositionupdate contextlost
+  contextmenu contextrestored copy cuechange cut dblclick drag dragend dragenter
+  dragleave dragover dragstart drop durationchange emptied ended error focus
+  focusin focusout formdata fullscreenchange fullscreenerror gotpointercapture
+  input invalid keydown keypress keyup load loadeddata loadedmetadata loadstart
+  lostpointercapture mousedown mouseenter mouseleave mousemove mouseout mouseover
+  mouseup paste pause play playing pointercancel pointerdown pointerenter
+  pointerleave pointermove pointerout pointerover pointerrawupdate pointerup
+  progress ratechange reset resize scroll scrollend securitypolicyviolation seeked
+  seeking select selectionchange selectstart slotchange stalled submit suspend
+  timeupdate toggle touchcancel touchend touchmove touchstart transitioncancel
+  transitionend transitionrun transitionstart volumechange waiting
+  webkitanimationend webkitanimationiteration webkitanimationstart
+  webkittransitionend wheel`.split(/\s+/u),
+);
+
+/**
  * `type.text` spellings that carry no value information — a curated enumerated
  * attribute typed as any of these accepts every value and completes nothing. Covers
  * the lowercase TS `string`, the capitalized boxed `String` (valid TS, so
@@ -466,6 +507,66 @@ function checkWidenedUnion(
   }
 }
 
+/**
+ * Push an `event-detail-untyped` warning when a custom event declares no detail
+ * type: its `type.text` is a bare `CustomEvent`, or it has no type and its name
+ * isn't a native DOM event. Handlers then get `event.detail` as `any`, so a typo
+ * in a field name isn't caught. An `Event` (or another non-custom type) carries
+ * no detail, and an untyped event with a native name is taken to be the native
+ * event, so neither is flagged.
+ */
+function checkEventDetail(
+  findings: CemFinding[],
+  element: string,
+  path: string,
+  event: CemEvent,
+): void {
+  if (!isNonEmptyString(event.name)) {
+    return; // name-required already reports it.
+  }
+  const text = event.type?.text?.trim();
+  const untyped = text === undefined || text === "";
+  if (untyped && NATIVE_EVENT_NAMES.has(event.name)) {
+    return;
+  }
+  if (untyped || text === "CustomEvent") {
+    findings.push({
+      rule: "event-detail-untyped",
+      severity: "warn",
+      element,
+      path: untyped ? `${path}.type` : `${path}.type.text`,
+      message: `custom event \`${event.name}\` ${untyped ? "has no type" : "is typed as a bare `CustomEvent`"}, so handlers get \`event.detail\` as \`any\`. Declare the detail, e.g. \`@fires {CustomEvent<{ value: string }>} ${event.name}\`.`,
+    });
+  }
+}
+
+/**
+ * Push a `form-field-name` warning when an element `auro-form` collects values
+ * from ({@link AURO_FORM_FIELD_TAGS}) has no `name` attribute. The form keys each
+ * value by `name`, but the generated types only accept attributes the manifest
+ * declares, so `<auro-datepicker name="departure">` fails type checking.
+ */
+function checkFormFieldName(
+  findings: CemFinding[],
+  decl: CemDeclaration,
+  attributes: readonly CemAttribute[],
+): void {
+  if (
+    !isNonEmptyString(decl.tagName) ||
+    !AURO_FORM_FIELD_TAGS.has(decl.tagName) ||
+    attributes.some((attribute) => attribute.name === "name")
+  ) {
+    return;
+  }
+  findings.push({
+    rule: "form-field-name",
+    severity: "warn",
+    element: decl.tagName,
+    path: "attributes",
+    message: `\`auro-form\` collects this element's value by its \`name\` attribute, but the manifest declares no \`name\` attribute, so \`<${decl.tagName} name="…">\` fails type checking in the generated types. Declare it, e.g. a reflected \`name\` property with a JSDoc description.`,
+  });
+}
+
 /** True when a text field is absent or blank (nothing to drive an editor hover). */
 function isMissingText(text: string | undefined): boolean {
   return typeof text !== "string" || text.trim() === "";
@@ -550,7 +651,11 @@ function checkDeclaration(findings: CemFinding[], decl: CemDeclaration): void {
     checkDescription(findings, element, "event", `events[${i}]`, e);
     checkEventSlotDeprecation(findings, element, "event", `events[${i}]`, e);
     checkDeprecationDetail(findings, element, `events[${i}]`, e);
+    checkEventDetail(findings, element, `events[${i}]`, e);
   });
+
+  // Rule: form-field-name (warn) — auro-form keys values by `name`.
+  checkFormFieldName(findings, decl, attributes);
   slots.forEach((s, i) => {
     checkEventSlotDeprecation(findings, element, "slot", `slots[${i}]`, s);
     checkDeprecationDetail(findings, element, `slots[${i}]`, s);

@@ -1223,6 +1223,7 @@ test("all three editor targets regenerate byte-identically and drop a removed de
     ".vscode/auro.html-custom-data.json",
     "auro-types/auro-jsx.d.ts",
     "auro-types/auro-svelte.d.ts",
+    "auro-types/auro-elements.d.ts",
   ];
   const editorFlags = { vscode: true, jsx: true, svelte: true } as const;
 
@@ -2087,4 +2088,73 @@ test("an unreadable grounding file exits with a one-line error, not a stack trac
     (err: ExitError) => err.code === 1,
   );
   assert.match(stderr(), /Cannot read CLAUDE\.md: EISDIR/u);
+});
+
+/** Run a non-interactive init over one synthetic button, with the given flags. */
+async function initButtonProject(
+  t: import("node:test").TestContext,
+  setup: (cwd: string) => Promise<void>,
+  options: Parameters<typeof runInit>[0],
+): Promise<string> {
+  const cwd = await tempCwd(t);
+  await installLocalPackage(
+    cwd,
+    "@aurodesignsystem/auro-button",
+    "1.0.0",
+    elementManifest("auro-button"),
+  );
+  await setup(cwd);
+  t.mock.method(process, "cwd", () => cwd);
+  t.mock.method(process, "exit", () => {
+    throw new Error("should not exit on success");
+  });
+  captureWrite(t, process.stderr);
+  await runInit({ prefix: "myapp-", offline: true, ...options });
+  return readOutput(cwd, "AGENTS.md");
+}
+
+test("AGENTS.md gets the Svelte notes when Svelte is detected", async (t) => {
+  const agents = await initButtonProject(
+    t,
+    (cwd) =>
+      writeFile(path.join(cwd, "svelte.config.js"), "export default {};\n"),
+    // Detection alone adds the notes, even with the Svelte types turned off.
+    { svelte: false },
+  );
+  assert.match(agents, /## Svelte Notes/u);
+  assert.match(
+    agents,
+    /<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->\n<myapp-button onclick=/u,
+  );
+});
+
+test("AGENTS.md gets the Svelte notes when the Svelte types are turned on", async (t) => {
+  const agents = await initButtonProject(t, async () => {}, { svelte: true });
+  assert.match(agents, /## Svelte Notes/u);
+});
+
+test("AGENTS.md has no Svelte notes in a project without Svelte", async (t) => {
+  const agents = await initButtonProject(t, async () => {}, {});
+  assert.doesNotMatch(agents, /Svelte Notes|svelte-ignore/u);
+});
+
+test("the element types are written with the JSX or Svelte types, and not without them", async (t) => {
+  const cwd = await tempCwd(t);
+  await installLocalPackage(
+    cwd,
+    "@aurodesignsystem/auro-button",
+    "1.0.0",
+    elementManifest("auro-button"),
+  );
+  stubEditorRun(t, cwd);
+  captureWrite(t, process.stderr);
+
+  await runInit({ prefix: "myapp-", offline: true, jsx: false, svelte: false });
+  await assert.rejects(readOutput(cwd, "auro-types/auro-elements.d.ts"));
+
+  await runInit({ prefix: "myapp-", offline: true, jsx: false, svelte: true });
+  assert.match(
+    await readOutput(cwd, "auro-types/auro-elements.d.ts"),
+    /"myapp-button": import\("@aurodesignsystem\/auro-button"\)\.AuroButton;/u,
+  );
 });
