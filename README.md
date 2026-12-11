@@ -94,6 +94,8 @@ Builds a component.
 - `--wca-input [files...]`: source file(s) to analyze for API docs.
 - `--wca-output [files...]`: output file(s) for API docs.
 
+It writes the `.d.ts` files from `custom-elements.json`. When the root entry (`.`) in `package.json` takes its types from `./dist/registered.d.ts`, only that entry declares the default tags (such as `<auro-button>`) for JSX and Svelte. Apps that import `./class` and register their own tag names get the classes and types without them. When the root entry still takes its types from `./dist/index.d.ts`, both entries declare the default tags, and the build warns. The `registered-entry-types` migration updates `package.json`.
+
 #### `auro docs`
 
 Generates API documentation from the Custom Elements Manifest.
