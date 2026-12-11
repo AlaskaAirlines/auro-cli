@@ -581,7 +581,10 @@ export async function runInit(options: InitOptions): Promise<void> {
 
   // Read-only scan of the project's own sources for existing register('<tag>')
   // calls — heuristic input to the config → scan → default-prefix precedence.
-  const scan = scanProject(cwd);
+  const scan = scanProject(
+    cwd,
+    components.map((component) => component.tagName),
+  );
 
   let plan = planTagResolution(components, {
     config,
@@ -753,6 +756,21 @@ export async function runInit(options: InitOptions): Promise<void> {
         plan.noPrefixWarnings,
         "yellow",
       ),
+    );
+  }
+
+  // Prefixed components with no register() and no import or tag use the scan
+  // could see — most likely installed but unused. One quiet line rather than
+  // the red banner, but still listed, since the scan can't see every way a
+  // component is loaded (a CDN script, a bundler alias).
+  if (plan.uncheckedComponents.length > 0) {
+    const grounded = plan.uncheckedComponents.map(
+      (tag) => `<${plan.resolvedTags.get(tag) ?? tag}>`,
+    );
+    const [first] = plan.uncheckedComponents;
+    const example = components.find((c) => c.tagName === first);
+    console.error(
+      `ℹ Not checked for register(): ${grounded.join(", ")}. No import or use of these components was found, so they're treated as unused. When you use one, register it under that tag, such as ${example?.declaration.name ?? "Component"}.register('${plan.resolvedTags.get(first) ?? first}').`,
     );
   }
 
