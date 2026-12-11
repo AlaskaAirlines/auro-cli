@@ -185,6 +185,30 @@ test("more than one referenced config includes src/ → unresolved, naming them"
   );
 });
 
+test("more than one covers src/ but one was wired by hand → that one is the target", async (t: TestContext) => {
+  const cwd = await tempCwd(t);
+  seed(cwd, "tsconfig.json", {
+    files: [],
+    references: [
+      { path: "./tsconfig.app.json" },
+      { path: "./tsconfig.test.json" },
+    ],
+  });
+  seed(cwd, "tsconfig.app.json", { include: ["src"] });
+  seed(cwd, "tsconfig.test.json", { include: ["src", "auro-types"] });
+  const resolved = resolveTsProgramConfig(cwd);
+  assert.equal(resolved.targetRel, "tsconfig.test.json");
+  assert.equal(resolved.unresolved, undefined);
+});
+
+test("none covers src/ but one was wired by hand → that one is the target", async (t: TestContext) => {
+  const cwd = await tempCwd(t);
+  seedVite(cwd, ["app", "auro-types"]);
+  const resolved = resolveTsProgramConfig(cwd);
+  assert.equal(resolved.targetRel, "tsconfig.app.json");
+  assert.equal(resolved.unresolved, undefined);
+});
+
 test("a referenced config outside the project root is never the target", async (t: TestContext) => {
   const cwd = await tempCwd(t);
   seed(cwd, "tsconfig.json", {

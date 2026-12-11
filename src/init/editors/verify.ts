@@ -98,7 +98,8 @@ function settingsHasPointer(cwd: string): boolean {
  * {@link resolveTsProgramConfig} picks lists the entry in its `include` array. A
  * `files`-only or wrong-typed `include` config counts as "not wired" — the writer
  * would have had to add it, so its absence is a real gap. So does a
- * solution-style root whose app config couldn't be picked.
+ * solution-style root whose app config couldn't be picked and where no root-level
+ * referenced config lists the entry yet (one that does is picked as the target).
  */
 function tsProgramGap(cwd: string): string | null {
   const resolved = resolveTsProgramConfig(cwd);

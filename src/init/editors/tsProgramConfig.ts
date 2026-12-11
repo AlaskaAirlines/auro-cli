@@ -14,7 +14,9 @@
  * root breaks `tsc -b` (TS6306/TS6310) and never reaches the app's program, so the
  * entry has to go into the referenced config that covers the app source instead.
  * When no single referenced config clearly covers it, nothing is edited and the
- * caller warns with the manual step.
+ * caller warns with the manual step — unless a root-level referenced config
+ * already lists the entry (the developer did the manual step on an earlier run),
+ * in which case that config is the target and there is nothing left to do.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -48,8 +50,10 @@ export interface TsProgramConfig {
   referencedRels: string[];
   /**
    * The config whose `include` should carry the entry: the root itself, or for a
-   * solution-style root the one referenced config covering the app source. `null`
-   * when there is no config, or when {@link unresolved} is set.
+   * solution-style root the one referenced config covering the app source — or,
+   * when no single one covers it, the root-level referenced config that already
+   * lists the entry (wired by hand). `null` when there is no config, or when
+   * {@link unresolved} is set.
    */
   targetRel: string | null;
   /**
@@ -105,6 +109,12 @@ export function isSolutionStyle(data: Record<string, unknown>): boolean {
   const includeEmpty =
     include === undefined || isEmptyIgnoringAuroEntry(include);
   return filesEmpty && includeEmpty;
+}
+
+/** True when the config's `include` array lists the framework-types entry. */
+function includesAuroEntry(data: Record<string, unknown> | null): boolean {
+  const include = data?.[TSCONFIG_INCLUDE_KEY];
+  return Array.isArray(include) && include.includes(TSCONFIG_INCLUDE_ENTRY);
 }
 
 /** Normalise an include/files entry to forward slashes without a leading `./`. */
@@ -222,6 +232,22 @@ export function resolveTsProgramConfig(cwd: string): TsProgramConfig {
       solutionStyle: true,
       referencedRels: rootLevel,
       targetRel: covering[0],
+    };
+  }
+
+  // No single config was picked, but the developer may already have followed the
+  // manual step below on an earlier run. Treat the config they wired as the
+  // target, so the write side's merge is a no-op and verify finds the entry,
+  // instead of repeating the warning on every run.
+  const handWired = rootLevel.find((rel) =>
+    includesAuroEntry(readConfig(path.join(cwd, rel))),
+  );
+  if (handWired !== undefined) {
+    return {
+      rootRel,
+      solutionStyle: true,
+      referencedRels: rootLevel,
+      targetRel: handWired,
     };
   }
 
