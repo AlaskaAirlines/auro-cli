@@ -1228,7 +1228,9 @@ export interface TagResolutionPlan {
    * grounded under a custom prefix. The first kind is raised for a component
    * whose canonical tag the project uses, one the scanned source imports, or
    * every component when usage can't be told from the scan; any other goes to
-   * {@link uncheckedComponents}. These silently break IntelliSense (the
+   * {@link uncheckedComponents}. A component grounded by a config or scan
+   * override under a custom tag is raised too when the project's files still
+   * use its canonical tag. These silently break IntelliSense (the
    * generated artifacts key on a tag the markup never uses), so the caller
    * surfaces them in a prominent bordered banner rather than a plain line. See
    * {@link renderWarningBanner}.
@@ -1308,12 +1310,39 @@ export function planTagResolution(
   // Components the source loads; `null` = unknown, so every one counts as used.
   const used = usedComponents(components, scan?.importedModules);
 
+  // A config- or scan-grounded custom tag whose default tag the project's own
+  // files still use: that markup disagrees with every generated artifact,
+  // however the grounding was chosen. A detected no-arg register() is skipped:
+  // the mismatch warning after the loop covers it and names the markup.
+  const adviseDefaultTagUse = (
+    component: ResolvedComponent,
+    resolved: string,
+    from: "config" | "scan",
+  ): void => {
+    const tag = component.tagName;
+    const usedAt = scan?.canonicalTagUses?.get(tag);
+    if (
+      resolved === tag ||
+      usedAt === undefined ||
+      reconciled.defaultRegistered.has(tag)
+    ) {
+      return;
+    }
+    const className = component.declaration.name;
+    reconciliationWarnings.push(
+      from === "config"
+        ? `${tag}: grounded as '<${resolved}>' by the overrides in ${CONFIG_FILENAME}, but your project uses '<${tag}>' (${usedAt}). IntelliSense and AGENTS.md describe '<${resolved}>', so they will not match that markup — use '<${resolved}>' there (with ${className}.register('${resolved}') if your app doesn't call it yet), or change the override to "${tag}": "${tag}" to keep the default tag.`
+        : `${tag}: grounded as '<${resolved}>' from the ${className}.register('${resolved}') in your source, but your project uses '<${tag}>' (${usedAt}). IntelliSense and AGENTS.md describe '<${resolved}>', so they will not match that markup — use '<${resolved}>' there.`,
+    );
+  };
+
   for (const component of components) {
     const tag = component.tagName;
 
     const fromConfig = configOverrides[tag];
     if (fromConfig !== undefined) {
       resolvedTags.set(tag, fromConfig);
+      adviseDefaultTagUse(component, fromConfig, "config");
       continue;
     }
 
@@ -1321,6 +1350,7 @@ export function planTagResolution(
     if (fromScan !== undefined) {
       resolvedTags.set(tag, fromScan);
       persistOverrides[tag] = fromScan; // detected registrations are persisted
+      adviseDefaultTagUse(component, fromScan, "scan");
       continue;
     }
 
@@ -1377,8 +1407,15 @@ export function planTagResolution(
   for (const [canonical, className] of reconciled.defaultRegistered) {
     const resolved = resolvedTags.get(canonical);
     if (resolved !== undefined && resolved !== canonical) {
+      // Name where the markup uses the default tag, when it does: that markup
+      // needs '<resolved>' too once the register() call changes.
+      const usedAt = scan?.canonicalTagUses?.get(canonical);
+      const markup =
+        usedAt === undefined
+          ? ""
+          : ` Your project also uses '<${canonical}>' (${usedAt}); change that markup to '<${resolved}>' as well.`;
       reconciliationWarnings.push(
-        `${className}.register() uses the default '<${canonical}>' tag, but this project grounds it as '<${resolved}>'. Update the register() call to '${resolved}' so your app matches AGENTS.md.`,
+        `${className}.register() uses the default '<${canonical}>' tag, but this project grounds it as '<${resolved}>'. Update the register() call to '${resolved}' so your app matches AGENTS.md.${markup}`,
       );
     }
   }

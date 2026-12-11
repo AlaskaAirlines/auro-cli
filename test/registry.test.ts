@@ -1542,3 +1542,164 @@ test("planTagResolution: with no Auro import in source, every prefixed component
     "auro-datepicker",
   ]);
 });
+
+// ---------------------------------------------------------------------------
+// Default tags used under a config- or scan-grounded custom tag
+// ---------------------------------------------------------------------------
+
+/** The canonical tags named by the "your project uses '<auro-*>'" advisories. */
+function defaultTagUseTags(
+  plan: ReturnType<typeof planTagResolution>,
+): string[] {
+  return plan.reconciliationWarnings
+    .filter((w) => w.includes("but your project uses '<"))
+    .map((w) => w.slice(0, w.indexOf(":")));
+}
+
+test("planTagResolution: a config override whose default tag the markup still uses is advised with where", async (t) => {
+  // Flight-Search-Components: auro.config.json grounds auro-icon as psw-icon
+  // and auro-checkbox as planbook-checkbox, yet its pages use the default tags.
+  const cwd = await tempCwd(t);
+  await writeSource(
+    cwd,
+    "src/routes/+page.svelte",
+    `<script>import "@aurodesignsystem/auro-icon";</script>\n<div>\n  <auro-icon category="interface" name="check"></auro-icon>\n  <auro-checkbox value="a"></auro-checkbox>\n  <planbook-input></planbook-input>\n</div>`,
+  );
+  const components = [
+    component("auro-icon", "AuroIcon"),
+    formkitComponent("auro-checkbox", "AuroCheckbox"),
+    formkitComponent("auro-input", "AuroInput"),
+  ];
+  const config: AuroConfig = {
+    version: 1,
+    init: {
+      prefix: {
+        default: "auro-",
+        overrides: {
+          "auro-icon": "psw-icon",
+          "auro-checkbox": "planbook-checkbox",
+          "auro-input": "planbook-input",
+        },
+      },
+    },
+  };
+  const plan = planTagResolution(components, {
+    config,
+    scan: scanProject(
+      cwd,
+      components.map((c) => c.tagName),
+    ),
+  });
+  assert.deepEqual(defaultTagUseTags(plan), ["auro-icon", "auro-checkbox"]);
+  const [icon] = plan.reconciliationWarnings;
+  const where = path.join("src", "routes", "+page.svelte:3");
+  assert.ok(icon.includes(`'<auro-icon>' (${where})`), icon);
+  assert.ok(icon.includes("'<psw-icon>'"), icon);
+  assert.ok(icon.includes("by the overrides in auro.config.json"), icon);
+  assert.ok(icon.includes(`"auro-icon": "auro-icon"`), icon);
+});
+
+test("planTagResolution: a scan-grounded tag whose default tag the markup still uses is advised with where", () => {
+  const plan = planTagResolution([component("auro-icon", "AuroIcon")], {
+    scan: {
+      matches: [{ className: "AuroIcon", tag: "psw-icon" }],
+      canonicalTagUses: new Map([["auro-icon", "src/App.svelte:12"]]),
+      warnings: [],
+    },
+    prefix: "psw-",
+  });
+  assert.deepEqual(defaultTagUseTags(plan), ["auro-icon"]);
+  const [advisory] = plan.reconciliationWarnings;
+  assert.ok(advisory.includes("'<auro-icon>' (src/App.svelte:12)"), advisory);
+  assert.ok(advisory.includes("AuroIcon.register('psw-icon')"), advisory);
+});
+
+test("planTagResolution: config and scan groundings whose default tag is unused, or kept, advise nothing", () => {
+  const components = [
+    component("auro-icon", "AuroIcon"),
+    component("auro-button", "AuroButton"),
+    component("auro-alert", "AuroAlert"),
+  ];
+  const plan = planTagResolution(components, {
+    config: {
+      version: 1,
+      init: {
+        prefix: {
+          default: "seats-",
+          // auro-alert keeps its default tag, so using <auro-alert> matches.
+          overrides: { "auro-icon": "seats-icon", "auro-alert": "auro-alert" },
+        },
+      },
+    },
+    scan: {
+      matches: [{ className: "AuroButton", tag: "seats-button" }],
+      canonicalTagUses: new Map([["auro-alert", "src/a.html:1"]]),
+      warnings: [],
+    },
+  });
+  assert.deepEqual(plan.reconciliationWarnings, []);
+});
+
+test("planTagResolution: a detected no-arg register() under a config override draws only the mismatch warning, naming the markup", () => {
+  const plan = planTagResolution([component("auro-icon", "AuroIcon")], {
+    config: {
+      version: 1,
+      init: {
+        prefix: { default: "psw-", overrides: { "auro-icon": "psw-icon" } },
+      },
+    },
+    scan: {
+      matches: [],
+      defaultRegistrations: ["AuroIcon"],
+      canonicalTagUses: new Map([["auro-icon", "src/a.html:1"]]),
+      warnings: [],
+    },
+  });
+  assert.equal(plan.reconciliationWarnings.length, 1);
+  assert.ok(
+    plan.reconciliationWarnings[0].startsWith("AuroIcon.register() uses"),
+    plan.reconciliationWarnings[0],
+  );
+  assert.ok(
+    plan.reconciliationWarnings[0].includes(
+      "also uses '<auro-icon>' (src/a.html:1)",
+    ),
+    plan.reconciliationWarnings[0],
+  );
+});
+
+test("planTagResolution: a SeatsUI-shaped project that uses its prefix consistently gets no default-tag warnings", async (t) => {
+  const cwd = await tempCwd(t);
+  await writeSource(
+    cwd,
+    "src/register.ts",
+    `import { AuroInput } from "${FORMKIT}/auro-input/class";
+     import { AuroRadio } from "${FORMKIT}/auro-radio/class";
+     import { AuroRadioGroup } from "${FORMKIT}/auro-radio/class";
+     AuroInput.register("seats-input");
+     AuroRadio.register("seats-radio");
+     AuroRadioGroup.register("seats-radio-group");`,
+  );
+  await writeSource(
+    cwd,
+    "src/Seat.svelte",
+    `<seats-input></seats-input>\n<seats-radio-group><seats-radio value="a"></seats-radio></seats-radio-group>`,
+  );
+  const plan = planTagResolution(FORMKIT_SET, {
+    config: {
+      version: 1,
+      init: {
+        prefix: {
+          default: "seats-",
+          overrides: { "auro-input": "seats-input" },
+        },
+      },
+    },
+    scan: scanProject(
+      cwd,
+      FORMKIT_SET.map((c) => c.tagName),
+    ),
+  });
+  assert.deepEqual(plan.reconciliationWarnings, []);
+  assert.deepEqual(plan.uncheckedComponents, ["auro-datepicker"]);
+});
