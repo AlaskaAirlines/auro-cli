@@ -1028,8 +1028,9 @@ function declareAddedGlobals(
  *    that also accepts `null` and an explicit `undefined` ({@link LOOSE_TYPE}).
  * 4. Make the element map generic over its event types, and point the React
  *    modules at React's own handler types ({@link REACT_MODULES_EXTENDS}).
- * 5. Add the tags to `solid-js/jsx-runtime` too ({@link addSolidJsxRuntime}),
- *    so Solid finds them with no setup in the app.
+ * 5. Add the tags to `solid-js/jsx-runtime` and `@solidjs/web/jsx-runtime`
+ *    too ({@link addSolidJsxRuntime}), so Solid 1.x and 2.0 find them with no
+ *    setup in the app.
  *
  * Throws when an expected line, the `BaseProps` block, the expected
  * `Partial<…>` element types, the `CustomElements` / `CustomElementsSolidJs` maps,
@@ -1075,26 +1076,48 @@ const SOLID_MODULE_BLOCK =
   /^declare module ["']solid-js["'] \{\n[\s\S]*?^\}\n/mu;
 
 /**
- * Solid type-checks TSX against the `JSX` namespace in `solid-js/jsx-runtime`
- * (its `types/jsx.d.ts`). The tool only augments `solid-js`, which re-exports
- * that namespace rather than declaring it, so the tags never reach it and every
- * Auro tag is an unknown element until the app adds this block itself.
+ * The modules that declare the `JSX` namespace Solid type-checks TSX against:
+ * `solid-js/jsx-runtime` in Solid 1.x, and `@solidjs/web/jsx-runtime` in Solid
+ * 2.0, which moved JSX out of `solid-js`. The tool only augments `solid-js`,
+ * which re-exports that namespace (1.x) or no longer has it (2.0), so the tags
+ * never reach it and every Auro tag is an unknown element until the app adds
+ * these blocks itself. An app has only one of the two installed; the other
+ * block augments a module that isn't there, which TypeScript ignores, like the
+ * tool's other framework blocks.
  */
-const SOLID_JSX_RUNTIME_BLOCK = `
-declare module "solid-js/jsx-runtime" {
+const SOLID_JSX_RUNTIME_MODULES = [
+  "solid-js/jsx-runtime",
+  "@solidjs/web/jsx-runtime",
+] as const;
+
+/** The augmentation that adds the tags to Solid's JSX namespace in `module`. */
+function solidJsxRuntimeBlock(module: string): string {
+  return `
+declare module "${module}" {
   namespace JSX {
     interface IntrinsicElements extends CustomElementsSolidJs {}
   }
 }
 `;
+}
 
 /**
- * Add {@link SOLID_JSX_RUNTIME_BLOCK} after the tool's `solid-js` augmentation.
- * Left as is when the tool already augments `solid-js/jsx-runtime`; throws when
- * it emits no `solid-js` augmentation to follow.
+ * Add a {@link SOLID_JSX_RUNTIME_MODULES} block after the tool's `solid-js`
+ * augmentation for each module the tool doesn't already augment. Left as is
+ * when it augments them all; throws when it emits no `solid-js` augmentation to
+ * follow.
  */
 function addSolidJsxRuntime(contents: string): string {
-  if (/^declare module ["']solid-js\/jsx-runtime["']/mu.test(contents)) {
+  const augmented = new Set(
+    Array.from(
+      contents.matchAll(/^declare module ["']([^"']+)["']/gmu),
+      ([, module]) => module,
+    ),
+  );
+  const missing = SOLID_JSX_RUNTIME_MODULES.filter(
+    (module) => !augmented.has(module),
+  );
+  if (missing.length === 0) {
     return contents;
   }
   const block = SOLID_MODULE_BLOCK.exec(contents);
@@ -1102,7 +1125,7 @@ function addSolidJsxRuntime(contents: string): string {
     throw baseDrift("JSX", "the `solid-js` module augmentation");
   }
   const end = block.index + block[0].length;
-  return `${contents.slice(0, end)}${SOLID_JSX_RUNTIME_BLOCK}${contents.slice(end)}`;
+  return `${contents.slice(0, end)}${missing.map(solidJsxRuntimeBlock).join("")}${contents.slice(end)}`;
 }
 
 /**

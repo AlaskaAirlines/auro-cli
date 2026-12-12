@@ -18,6 +18,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parse as parseJsonc } from "jsonc-parser";
 import { VSCODE_DIR } from "#init/editors/layout.js";
+import { resolveTsProgramConfig } from "#init/editors/tsProgramConfig.js";
 
 /** Per-target on/off selection — the shape persisted under `init.editors`. */
 export interface EditorSelection {
@@ -96,30 +97,46 @@ export function detectCssSnippets(cwd: string): boolean {
 }
 
 /**
+ * Packages whose presence means the project authors JSX: React, Preact, and
+ * Solid (`solid-js`, plus `@solidjs/web`, which holds Solid 2.0's JSX runtime).
+ */
+const JSX_DEPENDENCIES = ["react", "preact", "solid-js", "@solidjs/web"];
+
+/** True when the JSONC config at `<cwd>/<rel>` sets `compilerOptions.jsx`. */
+function setsJsx(cwd: string, rel: string): boolean {
+  try {
+    const raw = readFileSync(path.join(cwd, rel), "utf-8");
+    const config = parseJsonc(raw, [], { allowTrailingComma: true }) as
+      | { compilerOptions?: { jsx?: unknown } }
+      | undefined;
+    return (
+      typeof config === "object" &&
+      config !== null &&
+      config.compilerOptions?.jsx !== undefined
+    );
+  } catch {
+    // Missing or unparseable config: no signal from it.
+    return false;
+  }
+}
+
+/**
  * JSX/React target signal: the TypeScript config turns on JSX
- * (`compilerOptions.jsx` is set) **or** `react` is a (dev)dependency. Either means
- * the project authors `.tsx`/`.jsx` and would benefit from the JSX `.d.ts`.
+ * (`compilerOptions.jsx` is set) **or** React, Preact, or Solid is a
+ * (dev)dependency. Either means the project authors `.tsx`/`.jsx` and would
+ * benefit from the JSX `.d.ts`. The configs checked are the root config and,
+ * when the root only references other configs (Vite's templates keep the app's
+ * `compilerOptions` in `tsconfig.app.json`), the configs it references in the
+ * project root.
  */
 export function detectJsx(cwd: string): boolean {
-  const tsconfigPath = path.join(cwd, "tsconfig.json");
-  if (existsSync(tsconfigPath)) {
-    try {
-      const raw = readFileSync(tsconfigPath, "utf-8");
-      const tsconfig = parseJsonc(raw, [], { allowTrailingComma: true }) as
-        | { compilerOptions?: { jsx?: unknown } }
-        | undefined;
-      if (
-        typeof tsconfig === "object" &&
-        tsconfig !== null &&
-        tsconfig.compilerOptions?.jsx !== undefined
-      ) {
-        return true;
-      }
-    } catch {
-      // Unparseable tsconfig — fall through to the dependency signal.
-    }
+  const { rootRel, referencedRels } = resolveTsProgramConfig(cwd);
+  const configs = rootRel === null ? [] : [rootRel, ...referencedRels];
+  if (configs.some((rel) => setsJsx(cwd, rel))) {
+    return true;
   }
-  return dependencyNames(cwd).has("react");
+  const dependencies = dependencyNames(cwd);
+  return JSX_DEPENDENCIES.some((name) => dependencies.has(name));
 }
 
 /**

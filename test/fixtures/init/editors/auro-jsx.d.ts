@@ -653,6 +653,12 @@ declare module "solid-js/jsx-runtime" {
   }
 }
 
+declare module "@solidjs/web/jsx-runtime" {
+  namespace JSX {
+    interface IntrinsicElements extends CustomElementsSolidJs {}
+  }
+}
+
 declare global {
   namespace JSX {
     // @ts-ignore -- React's types exist only in a React project
