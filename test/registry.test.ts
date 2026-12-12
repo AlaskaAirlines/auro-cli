@@ -684,6 +684,105 @@ test("planTagResolution: a used formkit component with no register() is still ad
   ]);
 });
 
+/** FORMKIT_SET plus the checkbox pair, which both load from `auro-checkbox/class`. */
+const CHECKBOX_PAIR_SET = [
+  formkitComponent("auro-checkbox", "AuroCheckbox"),
+  formkitComponent("auro-checkbox-group", "AuroCheckboxGroup", "auro-checkbox"),
+  ...FORMKIT_SET,
+];
+
+test("planTagResolution: importing one of two components that share a path doesn't advise the other (AB#1696969)", async (t) => {
+  const cwd = await tempCwd(t);
+  await writeSource(
+    cwd,
+    "src/auro.ts",
+    `import { AuroCheckbox } from "@aurodesignsystem/auro-formkit/auro-checkbox/class";
+     AuroCheckbox.register("x-checkbox");`,
+  );
+  const plan = planTagResolution(CHECKBOX_PAIR_SET, {
+    scan: scanProject(cwd),
+    prefix: "x-",
+  });
+  assert.equal(plan.resolvedTags.get("auro-checkbox"), "x-checkbox");
+  assert.deepEqual(plan.reconciliationWarnings, []);
+  assert.deepEqual(plan.uncheckedComponents, [
+    "auro-checkbox-group",
+    "auro-input",
+    "auro-radio",
+    "auro-radio-group",
+    "auro-datepicker",
+  ]);
+});
+
+test("planTagResolution: the second component of a shared path is advised once it's imported", async (t) => {
+  const cwd = await tempCwd(t);
+  await writeSource(
+    cwd,
+    "src/auro.ts",
+    `import { AuroCheckbox, AuroCheckboxGroup as Group } from "@aurodesignsystem/auro-formkit/auro-checkbox/class";
+     AuroCheckbox.register("x-checkbox");
+     export { Group };`,
+  );
+  const plan = planTagResolution(CHECKBOX_PAIR_SET, {
+    scan: scanProject(cwd),
+    prefix: "x-",
+  });
+  assert.deepEqual(advisedTags(plan), ["auro-checkbox-group"]);
+});
+
+test("planTagResolution: a shared path loaded without names anywhere in the project uses every component under it", async (t) => {
+  const cwd = await tempCwd(t);
+  // One file imports a name, another imports the same module for its side
+  // effects; a namespace import, a default import and a helper-only import of
+  // another shared path can't be tied to one component either.
+  await writeSource(
+    cwd,
+    "src/a.ts",
+    `import { AuroCheckbox } from "@aurodesignsystem/auro-formkit/auro-checkbox/class";
+     import { someHelper } from "@aurodesignsystem/auro-formkit/auro-radio/class";
+     export { AuroCheckbox, someHelper };`,
+  );
+  await writeSource(
+    cwd,
+    "src/b.ts",
+    `import "@aurodesignsystem/auro-formkit/auro-checkbox/class";`,
+  );
+  const plan = planTagResolution(CHECKBOX_PAIR_SET, {
+    scan: scanProject(cwd),
+    prefix: "x-",
+  });
+  assert.deepEqual(advisedTags(plan), [
+    "auro-checkbox",
+    "auro-checkbox-group",
+    "auro-radio",
+    "auro-radio-group",
+  ]);
+});
+
+test("scanSource: records the names a module is imported under only when every load of it names them", () => {
+  const scan = scanSource(
+    "src/index.ts",
+    `import { AuroCheckbox as Box, type AuroCheckboxGroup } from "@aurodesignsystem/auro-formkit/auro-checkbox/class";
+     export { AuroRadio, AuroRadioGroup as Group } from "@aurodesignsystem/auro-formkit/auro-radio/class";
+     import { AuroInput } from "@aurodesignsystem/auro-formkit/auro-input/class";
+     import "@aurodesignsystem/auro-formkit/auro-input/class";
+     import Menu, { AuroMenuOption } from "@aurodesignsystem/auro-formkit/auro-menu/class";
+     import * as counter from "@aurodesignsystem/auro-formkit/auro-counter/class";
+     export * from "@aurodesignsystem/auro-formkit/auro-select/class";
+     const lazy = () => import("@aurodesignsystem/auro-formkit/auro-combobox/class");`,
+  );
+  assert.deepEqual(
+    [...(scan.importedNames ?? [])],
+    [
+      ["@aurodesignsystem/auro-formkit/auro-checkbox/class", ["AuroCheckbox"]],
+      [
+        "@aurodesignsystem/auro-formkit/auro-radio/class",
+        ["AuroRadio", "AuroRadioGroup"],
+      ],
+    ],
+  );
+});
+
 test("planTagResolution: a standalone package's root side-effect import counts as use", async (t) => {
   const cwd = await tempCwd(t);
   await writeSource(cwd, "src/main.js", `import "${BUTTON}";`);
