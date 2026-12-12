@@ -393,12 +393,12 @@ export interface RegistrationScan {
    * declarations: `["AuroCheckbox"]` for
    * `import { AuroCheckbox as Box } from "<formkit>/auro-checkbox/class"`.
    * Inline `type` names are left out. A module also loaded another way (a
-   * side-effect, default or namespace import, `export *`, `import()` or
+   * side-effect, default, or namespace import, `export *`, `import()`, or
    * `require()`) could bring in anything it exports, so it isn't here.
    *
-   * The planner reads it to tell apart components that load from the same
-   * path, such as `auro-checkbox` and `auro-checkbox-group`. Optional; when
-   * absent, every component a module loads counts as used.
+   * The planner reads it to tell apart components whose classes come from the
+   * same `/class` entry, such as `auro-checkbox` and `auro-checkbox-group`.
+   * Optional; when absent, every component a module loads counts as used.
    */
   importedNames?: Map<string, string[]>;
   /**
@@ -559,7 +559,10 @@ function recordImportedNames(
   );
 }
 
-/** The modules in `names` that were only ever loaded by name, with those names. */
+/**
+ * Gets the modules in `names` that were only ever loaded by name, with those
+ * names.
+ */
 function onlyNamed(names: ImportedNames): Map<string, string[]> {
   const result = new Map<string, string[]>();
   for (const [specifier, taken] of names) {
@@ -575,7 +578,7 @@ function onlyNamed(names: ImportedNames): Map<string, string[]> {
  * from its module, by the name the module exports them under, leaving out
  * inline `type` names: `["AuroCheckbox"]` for
  * `import { AuroCheckbox as Box, type AuroCheckboxGroup } from "…"`. Returns
- * `null` for a side-effect, default or namespace import, `export *`, or any
+ * `null` for a side-effect, default, or namespace import, `export *`, or any
  * other node, since those could bring in anything the module exports.
  */
 function namesTaken(node: ts.Node): string[] | null {
@@ -1268,18 +1271,51 @@ function componentsInPackage(
 }
 
 /**
- * Narrows `loaded`, the components one module loads, to those whose class is
+ * Gets the path inside its package of `shipment`'s import path when that's a
+ * class entry, such as `auro-checkbox/class`, or `null` otherwise. A class
+ * entry only exports classes, so it registers nothing. Any other entry, such
+ * as `<formkit>/auro-checkbox`, a package root, or `<pkg>/dist/index.js`, can
+ * register every component it loads.
+ */
+function classEntryPath(shipment: Shipment): string | null {
+  const prefix = `${shipment.pkg}/`;
+  if (!shipment.importPath.startsWith(prefix)) {
+    return null;
+  }
+  const rest = shipment.importPath.slice(prefix.length);
+  return rest === "class" || rest.endsWith("/class") ? rest : null;
+}
+
+/**
+ * Narrows `loaded`, the components `specifier` loads, to those whose class is
  * among the `names` it's imported under: `import { AuroCheckbox }` from
  * `<formkit>/auro-checkbox/class` uses `auro-checkbox` and not
- * `auro-checkbox-group`, which loads from the same path. Left as is when
- * `names` is unknown or names none of their classes, such as an import of a
- * helper only.
+ * `auro-checkbox-group`, whose class comes from the same entry. It narrows
+ * only when `specifier` is the class entry ({@link classEntryPath}) every
+ * loaded component imports from, since any other entry may register them all
+ * whatever names it's imported for. Returns `loaded` unchanged when it doesn't
+ * narrow, when `names` is unknown, or when `names` names none of their classes,
+ * such as when only a helper is imported.
  */
 function narrowByName(
+  specifier: string,
   loaded: readonly ResolvedComponent[],
   names: readonly string[] | undefined,
+  shipments: readonly Shipment[],
 ): readonly ResolvedComponent[] {
   if (names === undefined) {
+    return loaded;
+  }
+  const fromClassEntry = loaded.every((component) =>
+    shipments.some((shipment) => {
+      if (shipment.component !== component) {
+        return false;
+      }
+      const entry = classEntryPath(shipment);
+      return entry !== null && pathInPackage(specifier, shipment.pkg) === entry;
+    }),
+  );
+  if (!fromClassEntry) {
     return loaded;
   }
   const named = loaded.filter((component) =>
@@ -1293,8 +1329,9 @@ function narrowByName(
  * usage can't be told. That's when the scan didn't record imports, or when no
  * loaded module belongs to an installed Auro package (the project may load them
  * through a bundler alias, or from files the scan doesn't read). `null` means
- * "assume every component is used". A module imported only by name counts as
- * using just the components it's imported for ({@link narrowByName}).
+ * "assume every component is used". A `/class` entry imported only by name
+ * counts as using just the components whose classes it imports, when it
+ * imports any ({@link narrowByName}).
  */
 function usedComponents(
   components: readonly ResolvedComponent[],
@@ -1307,8 +1344,10 @@ function usedComponents(
   const used = new Set<string>();
   for (const specifier of scan.importedModules) {
     const loaded = narrowByName(
+      specifier,
       componentsLoadedBy(specifier, shipments),
       scan.importedNames?.get(specifier),
+      shipments,
     );
     for (const component of loaded) {
       used.add(component.tagName);
