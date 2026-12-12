@@ -1007,8 +1007,8 @@ function declareAddedGlobals(
 }
 
 /**
- * Correct the JSX tool's global attribute types so valid framework usage
- * type-checks. Run it on the tool's output; it does not need
+ * Corrects the JSX tool's global attribute types so valid framework usage
+ * type-checks. Run it on the tool's output; it doesn't need
  * {@link injectGlobalAttributes} first (the component build calls it alone).
  * Every change is additive or loosening, except in a React project: its event
  * handlers now take React's own types, so a handler annotated with the native DOM
@@ -1023,7 +1023,7 @@ function declareAddedGlobals(
  *    element type is an intersection, so a component attribute sharing a name
  *    with a global but not its type would collapse that member to `never` and
  *    reject every value. The tool's own globals win (the first `Omit`), matching
- *    the Svelte generator's collision rule; the added globals do not (the second),
+ *    the Svelte generator's collision rule; the added globals don't (the second),
  *    so a component's `inputmode: string` keeps its type. `Loose` is `Partial`
  *    that also accepts `null` and an explicit `undefined` ({@link LOOSE_TYPE}).
  * 4. Make the element map generic over its event types, and point the React
@@ -1034,7 +1034,7 @@ function declareAddedGlobals(
  *
  * Throws when an expected line, the `BaseProps` block, the expected
  * `Partial<…>` element types, the `CustomElements` / `CustomElementsSolidJs` maps,
- * or the React, Solid and global `JSX` module augmentations are missing, for the same reason as
+ * or the React, Solid, and global `JSX` module augmentations are missing, for the same reason as
  * {@link injectGlobalAttributes}: a silent no-op would ship types that reject
  * valid markup.
  *
@@ -1090,7 +1090,10 @@ const SOLID_JSX_RUNTIME_MODULES = [
   "@solidjs/web/jsx-runtime",
 ] as const;
 
-/** The augmentation that adds the tags to Solid's JSX namespace in `module`. */
+/**
+ * Creates the augmentation that adds the tags to Solid's JSX namespace in
+ * `module`.
+ */
 function solidJsxRuntimeBlock(module: string): string {
   return `
 declare module "${module}" {
@@ -1102,10 +1105,10 @@ declare module "${module}" {
 }
 
 /**
- * Add a {@link SOLID_JSX_RUNTIME_MODULES} block after the tool's `solid-js`
- * augmentation for each module the tool doesn't already augment. Left as is
- * when it augments them all; throws when it emits no `solid-js` augmentation to
- * follow.
+ * Adds a {@link SOLID_JSX_RUNTIME_MODULES} block after the tool's `solid-js`
+ * augmentation for each module the tool doesn't already augment. Returns
+ * `contents` unchanged when the tool augments them all, and throws when it
+ * emits no `solid-js` augmentation to follow.
  */
 function addSolidJsxRuntime(contents: string): string {
   const augmented = new Set(
