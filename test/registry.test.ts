@@ -759,6 +759,32 @@ test("planTagResolution: a shared path loaded without names anywhere in the proj
   ]);
 });
 
+test("planTagResolution: a named import from an entry that registers a pair still uses both", async (t) => {
+  // `<formkit>/auro-checkbox` and the package root register every component
+  // they load, whatever names they're imported for, so only a `/class` entry
+  // is narrowed by name.
+  for (const specifier of [
+    "@aurodesignsystem/auro-formkit/auro-checkbox",
+    "@aurodesignsystem/auro-formkit",
+  ]) {
+    const cwd = await tempCwd(t);
+    await writeSource(
+      cwd,
+      "src/auro.ts",
+      `import { AuroCheckbox } from "${specifier}";
+       AuroCheckbox.register("x-checkbox");`,
+    );
+    const plan = planTagResolution(CHECKBOX_PAIR_SET, {
+      scan: scanProject(cwd),
+      prefix: "x-",
+    });
+    assert.ok(
+      advisedTags(plan).includes("auro-checkbox-group"),
+      `${specifier}: the group is still advised`,
+    );
+  }
+});
+
 test("scanSource: records the names a module is imported under only when every load of it names them", () => {
   const scan = scanSource(
     "src/index.ts",
