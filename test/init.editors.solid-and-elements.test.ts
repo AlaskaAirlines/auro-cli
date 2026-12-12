@@ -1,13 +1,14 @@
 /**
  * Two things the generated types give an app with no setup of its own:
  *
- * - **Solid.** Solid type-checks TSX against the `JSX` namespace in
- *   `solid-js/jsx-runtime`. The JSX tool only augments `solid-js`, which
- *   re-exports that namespace rather than declaring it, so every Auro tag was an
- *   unknown element until the app added a `solid-js/jsx-runtime` augmentation
- *   itself. The stub package below has the same layout as `solid-js` 1.9: `JSX`
- *   is declared in `types/jsx.d.ts` (the `./jsx-runtime` types) and only
- *   re-exported from `types/index.d.ts`.
+ * - **Solid.** Solid type-checks TSX against the `JSX` namespace in its JSX
+ *   runtime: `solid-js/jsx-runtime` in Solid 1.x, `@solidjs/web/jsx-runtime` in
+ *   Solid 2.0. The JSX tool only augments `solid-js`, which re-exports that
+ *   namespace rather than declaring it (1.x) or no longer has it (2.0), so every
+ *   Auro tag was an unknown element until the app added a runtime augmentation
+ *   itself. The stub packages below have the same layout as `solid-js` 1.9 and
+ *   `@solidjs/web` 2.0: `JSX` is declared in `types/jsx.d.ts` (the
+ *   `./jsx-runtime` types) and only re-exported from `types/index.d.ts`.
  * - **`HTMLElementTagNameMap`.** `document.querySelector("myapp-button")` returns
  *   the component class, from `auro-types/auro-elements.d.ts`. It's compiled
  *   here next to the JSX and Svelte files, as a project with both has them.
@@ -93,51 +94,87 @@ export type { JSX };
 `,
 };
 
-test("Solid recognizes the Auro tags with no setup in the app", async (t) => {
-  const cwd = await tempCwd(t);
-  const artifact = buildJsxTypes(COMPONENTS, RESOLVED_TAGS);
-  await writeFiles(cwd, {
-    ...SOLID_STUB,
-    ...STUBS,
-    [artifact.filename]: artifact.contents,
-    "app.tsx": `export const ok = () => <myapp-button variant="primary">Save</myapp-button>;
+/** A minimal `@solidjs/web` with the 2.0 `JSX` layout; `solid-js` 2.0 has no `JSX`. */
+const SOLID_2_STUB: Record<string, string> = {
+  "node_modules/solid-js/package.json": JSON.stringify({
+    name: "solid-js",
+    version: "2.0.0",
+    exports: { ".": { types: "./types/index.d.ts" } },
+  }),
+  "node_modules/solid-js/types/index.d.ts":
+    "export type Accessor<T> = () => T;\n",
+  "node_modules/@solidjs/web/package.json": JSON.stringify({
+    name: "@solidjs/web",
+    version: "2.0.0",
+    exports: {
+      ".": { types: "./types/index.d.ts" },
+      "./jsx-runtime": { types: "./types/jsx.d.ts" },
+    },
+  }),
+  "node_modules/@solidjs/web/types/jsx.d.ts":
+    SOLID_STUB["node_modules/solid-js/types/jsx.d.ts"],
+  "node_modules/@solidjs/web/types/index.d.ts":
+    SOLID_STUB["node_modules/solid-js/types/index.d.ts"],
+};
+
+for (const { version, stub, jsxImportSource } of [
+  { version: "1.x", stub: SOLID_STUB, jsxImportSource: "solid-js" },
+  { version: "2.0", stub: SOLID_2_STUB, jsxImportSource: "@solidjs/web" },
+]) {
+  test(`Solid ${version} recognizes the Auro tags with no setup in the app`, async (t) => {
+    const cwd = await tempCwd(t);
+    const artifact = buildJsxTypes(COMPONENTS, RESOLVED_TAGS);
+    await writeFiles(cwd, {
+      ...stub,
+      ...STUBS,
+      [artifact.filename]: artifact.contents,
+      "app.tsx": `export const ok = () => <myapp-button variant="primary">Save</myapp-button>;
 export const field = () => <legacy-input required />;
 // @ts-expect-error -- not one of the button's variants
 export const badVariant = () => <myapp-button variant="huge" />;
 // @ts-expect-error -- this project registers the button as myapp-button
 export const unregistered = () => <auro-button />;
 `,
-    "tsconfig.json": JSON.stringify({
-      compilerOptions: {
-        noEmit: true,
-        skipLibCheck: false,
-        strict: true,
-        target: "ES2020",
-        module: "ESNext",
-        moduleResolution: "bundler",
-        jsx: "preserve",
-        jsxImportSource: "solid-js",
-        baseUrl: ".",
-        paths: PATHS,
-        lib: ["ES2020", "DOM"],
-        types: [],
-      },
-      include: [artifact.filename, "stubs/*.d.ts", "app.tsx"],
-    }),
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: {
+          noEmit: true,
+          skipLibCheck: false,
+          strict: true,
+          target: "ES2020",
+          module: "ESNext",
+          moduleResolution: "bundler",
+          jsx: "preserve",
+          jsxImportSource,
+          baseUrl: ".",
+          paths: PATHS,
+          lib: ["ES2020", "DOM"],
+          types: [],
+        },
+        include: [artifact.filename, "stubs/*.d.ts", "app.tsx"],
+      }),
+    });
+    compile(cwd, `a Solid ${version} app using the generated JSX types`);
   });
-  compile(cwd, "a Solid app using the generated JSX types");
-});
+}
 
-test("the JSX types add the tags to solid-js/jsx-runtime once, after solid-js", () => {
+test("the JSX types add the tags to each Solid JSX runtime once, after solid-js", () => {
   const { contents } = buildJsxTypes([BUTTON], RESOLVED_TAGS);
-  const solid = contents.indexOf('declare module "solid-js" {');
-  const runtime = contents.indexOf('declare module "solid-js/jsx-runtime" {');
-  assert.ok(solid !== -1 && runtime > solid);
-  assert.equal(contents.split("solid-js/jsx-runtime").length, 2, "one block");
-  assert.match(
-    contents.slice(runtime),
-    /^declare module "solid-js\/jsx-runtime" \{\n {2}namespace JSX \{\n {4}interface IntrinsicElements extends CustomElementsSolidJs \{\}\n {2}\}\n\}\n/u,
-  );
+  let previous = contents.indexOf('declare module "solid-js" {');
+  assert.ok(previous !== -1);
+  for (const module of ["solid-js/jsx-runtime", "@solidjs/web/jsx-runtime"]) {
+    const open = `declare module "${module}" {`;
+    const runtime = contents.indexOf(open);
+    assert.ok(runtime > previous, `${module} follows the block before it`);
+    assert.equal(contents.split(open).length, 2, `one ${module} block`);
+    assert.ok(
+      contents
+        .slice(runtime)
+        .startsWith(
+          `${open}\n  namespace JSX {\n    interface IntrinsicElements extends CustomElementsSolidJs {}\n  }\n}\n`,
+        ),
+    );
+    previous = runtime;
+  }
 });
 
 test("querySelector and createElement return the class for each registered tag", async (t) => {

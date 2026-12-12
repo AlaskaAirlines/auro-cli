@@ -51,7 +51,8 @@ test("detectVsCode is false when .vscode is a file, not a directory", async (t) 
 });
 
 // ---------------------------------------------------------------------------
-// detectJsx — tsconfig `compilerOptions.jsx` OR a `react` (dev)dependency
+// detectJsx — `compilerOptions.jsx` in the root config or a config it
+// references, OR a React, Preact, or Solid (dev)dependency
 // ---------------------------------------------------------------------------
 
 test("detectJsx is true when tsconfig sets compilerOptions.jsx", async (t) => {
@@ -73,6 +74,65 @@ test("detectJsx is true when react is only a devDependency", async (t) => {
   const cwd = await tempCwd(t);
   await writePackageJson(cwd, { devDependencies: { react: "^18.0.0" } });
   assert.equal(detectJsx(cwd), true);
+});
+
+for (const name of ["preact", "solid-js", "@solidjs/web"]) {
+  test(`detectJsx is true when ${name} is a dependency`, async (t) => {
+    const cwd = await tempCwd(t);
+    await writePackageJson(cwd, { dependencies: { [name]: "^2.0.0" } });
+    assert.equal(detectJsx(cwd), true);
+  });
+}
+
+test("detectJsx is true when jsconfig sets compilerOptions.jsx", async (t) => {
+  const cwd = await tempCwd(t);
+  await writeFile(
+    path.join(cwd, "jsconfig.json"),
+    JSON.stringify({ compilerOptions: { jsx: "preserve" } }),
+  );
+  assert.equal(detectJsx(cwd), true);
+});
+
+/** Vite's template layout: a root that only references `tsconfig.app.json` and `tsconfig.node.json`. */
+async function writeSolutionStyle(
+  cwd: string,
+  appCompilerOptions: Record<string, unknown>,
+): Promise<void> {
+  await writeFile(
+    path.join(cwd, "tsconfig.json"),
+    JSON.stringify({
+      files: [],
+      references: [
+        { path: "./tsconfig.app.json" },
+        { path: "./tsconfig.node.json" },
+      ],
+    }),
+  );
+  await writeFile(
+    path.join(cwd, "tsconfig.app.json"),
+    // A comment and trailing comma, as Vite's templates have.
+    `{\n  // app\n  "compilerOptions": ${JSON.stringify(appCompilerOptions)},\n  "include": ["src"],\n}\n`,
+  );
+  await writeFile(
+    path.join(cwd, "tsconfig.node.json"),
+    JSON.stringify({ include: ["vite.config.ts"] }),
+  );
+}
+
+test("detectJsx is true when a config the root references sets compilerOptions.jsx", async (t) => {
+  const cwd = await tempCwd(t);
+  await writeSolutionStyle(cwd, {
+    jsx: "preserve",
+    jsxImportSource: "@solidjs/web",
+  });
+  assert.equal(detectJsx(cwd), true);
+});
+
+test("detectJsx is false when neither the root nor a config it references sets jsx", async (t) => {
+  const cwd = await tempCwd(t);
+  await writeSolutionStyle(cwd, { strict: true });
+  await writePackageJson(cwd, { dependencies: { lit: "^3.0.0" } });
+  assert.equal(detectJsx(cwd), false);
 });
 
 test("detectJsx is false with a tsconfig that omits jsx and no react", async (t) => {

@@ -308,10 +308,10 @@ auro init --prefix myapp-
 | --- | --- | --- |
 | VS Code HTML completions and hover | `.vscode/auro.html-custom-data.json`, registered in `.vscode/settings.json` | the project has a `.vscode/` folder |
 | CSS `::part()` snippets | `.vscode/auro.code-snippets` | the project has a `.vscode/` folder |
-| JSX/React types | `auro-types/auro-jsx.d.ts` | `tsconfig.json` sets `compilerOptions.jsx`, or `react` is a dependency |
+| JSX/React types | `auro-types/auro-jsx.d.ts` | `tsconfig.json` or `jsconfig.json` sets `compilerOptions.jsx`, or, when it only references other configs, a referenced config in the project root does, such as `tsconfig.app.json`; or `react`, `preact`, `solid-js`, or `@solidjs/web` is a dependency |
 | Svelte types | `auro-types/auro-svelte.d.ts` | `svelte` is a dependency, or a `svelte.config.*` file exists |
 
-With either the JSX or the Svelte types on, `auro init` also writes `auro-types/auro-elements.d.ts`. It adds each tag to `HTMLElementTagNameMap`, so `document.querySelector("myapp-button")` returns an element typed as the component's class instead of a plain `Element`. The JSX types work in Solid with no further setup.
+With either the JSX or the Svelte types on, `auro init` also writes `auro-types/auro-elements.d.ts`. It adds each tag to `HTMLElementTagNameMap`, so `document.querySelector("myapp-button")` returns an element typed as the component's class instead of a plain `Element`. The JSX types work in Solid 1.x and 2.0 with no further setup.
 
 The JSX and Svelte types type-check your use of Auro tags (unknown attributes, wrong values) once `auro-types/` is in your TypeScript program. With no `tsconfig.json` or `jsconfig.json`, or one that sets neither `include` nor `files`, it already is. Otherwise `auro init` adds `"auro-types"` to `include`. When the root `tsconfig.json` only references other configs, as in Vite's `react-ts` and `svelte-ts` templates, the entry goes into the referenced config that includes `src/` (`tsconfig.app.json`). The only change to the root is removing an `"auro-types"` entry an earlier `auro init` added there, because it breaks `tsc -b`. If `auro init` can't tell which config should carry the entry, or can't safely edit one, it doesn't add the entry anywhere and prints the line to add by hand. Existing `settings.json` and `tsconfig.json` files keep their comments and other settings.
 

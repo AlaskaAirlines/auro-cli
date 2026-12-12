@@ -388,6 +388,20 @@ export interface RegistrationScan {
    */
   importedModules?: string[];
   /**
+   * The names each module in {@link importedModules} is imported under, for a
+   * module only ever loaded by named `import { … }` or `export { … } from`
+   * declarations: `["AuroCheckbox"]` for
+   * `import { AuroCheckbox as Box } from "<formkit>/auro-checkbox/class"`.
+   * Inline `type` names are left out. A module also loaded another way (a
+   * side-effect, default, or namespace import, `export *`, `import()`, or
+   * `require()`) could bring in anything it exports, so it isn't here.
+   *
+   * The planner reads it to tell apart components whose classes come from the
+   * same `/class` entry, such as `auro-checkbox` and `auro-checkbox-group`.
+   * Optional; when absent, every component a module loads counts as used.
+   */
+  importedNames?: Map<string, string[]>;
+  /**
    * Each canonical `auro-*` tag the project's files use as an element or a
    * string ({@link canonicalTagUses}), with where it's first used, as
    * `<path relative to the project>:<line>`. Filled by {@link scanProject}.
@@ -454,6 +468,7 @@ export function scanSource(
   const matches: RegistrationMatch[] = [];
   const defaultRegistrations: string[] = [];
   const importedModules: string[] = [];
+  const names: ImportedNames = new Map();
   const warnings: string[] = [];
 
   let sourceFile: ts.SourceFile;
@@ -475,7 +490,11 @@ export function scanSource(
   }
 
   const visit = (node: ts.Node): void => {
-    importedModules.push(...loadedModules(node));
+    const loaded = loadedModules(node);
+    importedModules.push(...loaded);
+    for (const specifier of loaded) {
+      recordImportedNames(names, specifier, namesTaken(node));
+    }
     if (
       ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&
@@ -511,8 +530,82 @@ export function scanSource(
     matches,
     defaultRegistrations,
     importedModules: [...new Set(importedModules)],
+    importedNames: onlyNamed(names),
     warnings,
   };
+}
+
+/**
+ * Each loaded module, with the names it's imported under, or `null` once any
+ * load of it could bring in anything it exports.
+ */
+type ImportedNames = Map<string, Set<string> | null>;
+
+/**
+ * Records in `into` that `specifier` was loaded taking `taken`, or anything it
+ * exports when `taken` is `null`.
+ */
+function recordImportedNames(
+  into: ImportedNames,
+  specifier: string,
+  taken: readonly string[] | null,
+): void {
+  const seen = into.get(specifier);
+  into.set(
+    specifier,
+    taken === null || seen === null
+      ? null
+      : new Set([...(seen ?? []), ...taken]),
+  );
+}
+
+/**
+ * Gets the modules in `names` that were only ever loaded by name, with those
+ * names.
+ */
+function onlyNamed(names: ImportedNames): Map<string, string[]> {
+  const result = new Map<string, string[]>();
+  for (const [specifier, taken] of names) {
+    if (taken !== null) {
+      result.set(specifier, [...taken]);
+    }
+  }
+  return result;
+}
+
+/**
+ * Gets the names an `import { … }` or `export { … } from` declaration takes
+ * from its module, by the name the module exports them under, leaving out
+ * inline `type` names: `["AuroCheckbox"]` for
+ * `import { AuroCheckbox as Box, type AuroCheckboxGroup } from "…"`. Returns
+ * `null` for a side-effect, default, or namespace import, `export *`, or any
+ * other node, since those could bring in anything the module exports.
+ */
+function namesTaken(node: ts.Node): string[] | null {
+  let elements: ts.NodeArray<ts.ImportSpecifier | ts.ExportSpecifier>;
+  if (ts.isImportDeclaration(node)) {
+    const clause = node.importClause;
+    if (
+      clause === undefined ||
+      clause.name !== undefined ||
+      clause.namedBindings === undefined ||
+      !ts.isNamedImports(clause.namedBindings)
+    ) {
+      return null;
+    }
+    elements = clause.namedBindings.elements;
+  } else if (
+    ts.isExportDeclaration(node) &&
+    node.exportClause !== undefined &&
+    ts.isNamedExports(node.exportClause)
+  ) {
+    elements = node.exportClause.elements;
+  } else {
+    return null;
+  }
+  return elements
+    .filter((element) => !element.isTypeOnly)
+    .map((element) => (element.propertyName ?? element.name).text);
 }
 
 /**
@@ -825,12 +918,20 @@ export function scanProject(
   const matches: RegistrationMatch[] = [];
   const defaultRegistrations: string[] = [];
   const importedModules: string[] = [];
+  const names: ImportedNames = new Map();
   const tagUses = new Map<string, string>();
   const warnings: string[] = [];
   const collect = (scan: RegistrationScan): void => {
     matches.push(...scan.matches);
     defaultRegistrations.push(...(scan.defaultRegistrations ?? []));
-    importedModules.push(...(scan.importedModules ?? []));
+    for (const specifier of scan.importedModules ?? []) {
+      importedModules.push(specifier);
+      recordImportedNames(
+        names,
+        specifier,
+        scan.importedNames?.get(specifier) ?? null,
+      );
+    }
     warnings.push(...scan.warnings);
   };
 
@@ -874,6 +975,7 @@ export function scanProject(
     matches,
     defaultRegistrations,
     importedModules,
+    importedNames: onlyNamed(names),
     canonicalTagUses: tagUses,
     warnings,
   };
@@ -1169,23 +1271,85 @@ function componentsInPackage(
 }
 
 /**
+ * Gets the path inside its package of `shipment`'s import path when that's a
+ * class entry, such as `auro-checkbox/class`, or `null` otherwise. A class
+ * entry only exports classes, so it registers nothing. Any other entry, such
+ * as `<formkit>/auro-checkbox`, a package root, or `<pkg>/dist/index.js`, can
+ * register every component it loads.
+ */
+function classEntryPath(shipment: Shipment): string | null {
+  const prefix = `${shipment.pkg}/`;
+  if (!shipment.importPath.startsWith(prefix)) {
+    return null;
+  }
+  const rest = shipment.importPath.slice(prefix.length);
+  return rest === "class" || rest.endsWith("/class") ? rest : null;
+}
+
+/**
+ * Narrows `loaded`, the components `specifier` loads, to those whose class is
+ * among the `names` it's imported under: `import { AuroCheckbox }` from
+ * `<formkit>/auro-checkbox/class` uses `auro-checkbox` and not
+ * `auro-checkbox-group`, whose class comes from the same entry. It narrows
+ * only when `specifier` is the class entry ({@link classEntryPath}) every
+ * loaded component imports from, since any other entry may register them all
+ * whatever names it's imported for. Returns `loaded` unchanged when it doesn't
+ * narrow, when `names` is unknown, or when `names` names none of their classes,
+ * such as when only a helper is imported.
+ */
+function narrowByName(
+  specifier: string,
+  loaded: readonly ResolvedComponent[],
+  names: readonly string[] | undefined,
+  shipments: readonly Shipment[],
+): readonly ResolvedComponent[] {
+  if (names === undefined) {
+    return loaded;
+  }
+  const fromClassEntry = loaded.every((component) =>
+    shipments.some((shipment) => {
+      if (shipment.component !== component) {
+        return false;
+      }
+      const entry = classEntryPath(shipment);
+      return entry !== null && pathInPackage(specifier, shipment.pkg) === entry;
+    }),
+  );
+  if (!fromClassEntry) {
+    return loaded;
+  }
+  const named = loaded.filter((component) =>
+    names.includes(component.declaration.name),
+  );
+  return named.length > 0 ? named : loaded;
+}
+
+/**
  * Gets the canonical tags of the components the scanned source loads, or `null` when
  * usage can't be told. That's when the scan didn't record imports, or when no
  * loaded module belongs to an installed Auro package (the project may load them
  * through a bundler alias, or from files the scan doesn't read). `null` means
- * "assume every component is used".
+ * "assume every component is used". A `/class` entry imported only by name
+ * counts as using just the components whose classes it imports, when it
+ * imports any ({@link narrowByName}).
  */
 function usedComponents(
   components: readonly ResolvedComponent[],
-  importedModules: readonly string[] | undefined,
+  scan: RegistrationScan | undefined,
 ): Set<string> | null {
-  if (importedModules === undefined) {
+  if (scan?.importedModules === undefined) {
     return null;
   }
   const shipments = shipmentsOf(components);
   const used = new Set<string>();
-  for (const specifier of importedModules) {
-    for (const component of componentsLoadedBy(specifier, shipments)) {
+  for (const specifier of scan.importedModules) {
+    const loaded = narrowByName(
+      specifier,
+      componentsLoadedBy(specifier, shipments),
+      scan.importedNames?.get(specifier),
+      shipments,
+    );
+    for (const component of loaded) {
       used.add(component.tagName);
     }
   }
@@ -1308,7 +1472,7 @@ export function planTagResolution(
   // TagResolutionPlan.uncheckedComponents doc).
   const uncheckedComponents: string[] = [];
   // Components the source loads; `null` = unknown, so every one counts as used.
-  const used = usedComponents(components, scan?.importedModules);
+  const used = usedComponents(components, scan);
 
   // A config- or scan-grounded custom tag whose default tag the project's own
   // files still use: that markup disagrees with every generated artifact,
