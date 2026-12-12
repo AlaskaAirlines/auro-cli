@@ -102,7 +102,7 @@ export function detectCssSnippets(cwd: string): boolean {
  */
 const JSX_DEPENDENCIES = ["react", "preact", "solid-js", "@solidjs/web"];
 
-/** True when the JSONC config at `<cwd>/<rel>` sets `compilerOptions.jsx`. */
+/** Checks whether the JSONC config at `<cwd>/<rel>` sets `compilerOptions.jsx`. */
 function setsJsx(cwd: string, rel: string): boolean {
   try {
     const raw = readFileSync(path.join(cwd, rel), "utf-8");
@@ -121,13 +121,12 @@ function setsJsx(cwd: string, rel: string): boolean {
 }
 
 /**
- * JSX/React target signal: the TypeScript config turns on JSX
- * (`compilerOptions.jsx` is set) **or** React, Preact, or Solid is a
- * (dev)dependency. Either means the project authors `.tsx`/`.jsx` and would
- * benefit from the JSX `.d.ts`. The configs checked are the root config and,
- * when the root only references other configs (Vite's templates keep the app's
- * `compilerOptions` in `tsconfig.app.json`), the configs it references in the
- * project root.
+ * Checks whether the project authors JSX and would benefit from the JSX
+ * `.d.ts`: the TypeScript config sets `compilerOptions.jsx`, or React, Preact,
+ * or Solid is a dependency or dev dependency. The configs checked are the root
+ * config and, when the root only references other configs (Vite's templates
+ * keep the app's `compilerOptions` in `tsconfig.app.json`), the configs it
+ * references in the project root.
  */
 export function detectJsx(cwd: string): boolean {
   const { rootRel, referencedRels } = resolveTsProgramConfig(cwd);
