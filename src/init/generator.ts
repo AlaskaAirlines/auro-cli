@@ -1,19 +1,22 @@
 /**
- * Render the grounding files `auro init` writes — the canonical `AGENTS.md` and
- * the thin `CLAUDE.md` — from a resolved component set plus the resolved custom
+ * Render the grounding files `auro init` writes, the canonical `AGENTS.md` and
+ * the thin `CLAUDE.md`, from a resolved component set plus the resolved custom
  * tags. Pure, side-effect-free string builders: detection, resolution, and tag
  * resolution happen upstream (`resolver.ts` / `registry.ts`); this module only
- * assembles the frozen scaffolding (`layout.ts` / `rules.ts`) around each
- * component's resolved tag, prefix/subpath-aware install lines, and API body.
+ * assembles the frozen scaffolding (`layout.ts` / `rules.ts`) around a table of
+ * each component's resolved tag, class, and subpath-aware import. Component APIs
+ * aren't inlined: `AGENTS.md` is loaded into every assistant session, so it
+ * points assistants at an on-demand lookup instead.
  *
- * The generator takes resolved tags as an INPUT — it never computes prefixes
- * itself (that is `registry.ts`). Structured as a set of per-target renderers so
- * future targets (e.g. `copilot-instructions.md`) are additive over the same
+ * The generator takes resolved tags as an INPUT: it never computes prefixes
+ * itself (that's `registry.ts`). Structured as a set of per-target renderers so
+ * future targets, such as `copilot-instructions.md`, are additive over the same
  * `ResolvedComponent[]` model, per build-order step 4 / task #11.
  */
 
 import {
   AGENTS_FILENAME,
+  API_LOOKUP_COMMAND,
   CLAUDE_FILENAME,
   CLAUDE_MD,
   GROUNDING_HEADER,
@@ -22,8 +25,8 @@ import {
 } from "#init/layout.js";
 import type { ResolvedComponent } from "#init/resolver.js";
 import { AURO_CODING_RULES } from "#init/rules.js";
+import { FORMKIT_PACKAGE } from "#static/formkitMigration.js";
 import { clean } from "#utils/cem.js";
-import { apiBodyLines } from "#utils/formatComponent.js";
 
 /** A file `auro init` writes: its name and full contents. */
 export interface GroundingFile {
@@ -46,37 +49,88 @@ function displayTag(
   return resolvedTags.get(component.tagName) ?? component.tagName;
 }
 
+/** Makes text safe for one Markdown table cell: one line, no bare pipes. */
+function tableCell(text: string): string {
+  return clean(text).replace(/\|/gu, "\\|");
+}
+
 /**
- * Render one component's fenced grounding block: a resolved-tag header, the
- * install + register snippet, and the shared API body. The import line binds the
- * component class from its `importPath`. When an entry point exports the class,
- * that is the entry point, so the register line that follows compiles as
- * written; in the fallback cases (the package root or `<pkg>/<tag>`) nothing
- * checks that the path exports the class. The register line uses the resolved
- * tag so an assistant copies the exact call this project expects.
+ * Gets a component's one-line summary for the table: its manifest `summary`,
+ * else the first sentence of its `description`, so a long description doesn't bloat a
+ * file every session loads.
  */
-function componentBlock(component: ResolvedComponent, tag: string): string {
-  const { pkg, importPath, declaration: decl } = component;
-  const lines: string[] = [`${tag}  (${pkg})`];
-
-  const description = decl.summary || decl.description;
-  if (description) {
-    lines.push(clean(description));
+function summaryOf(component: ResolvedComponent): string {
+  const { summary, description } = component.declaration;
+  if (summary) {
+    return tableCell(summary);
   }
+  const text = clean(description);
+  const sentence = /^.*?[.!?](?=\s|$)/u.exec(text);
+  return tableCell(sentence ? sentence[0] : text);
+}
 
-  const heritage = decl.superclass?.name
-    ? `${decl.name} extends ${decl.superclass.name}`
-    : decl.name;
-  lines.push(`Class: ${heritage}`);
+/**
+ * Gets the name to pass to {@link API_LOOKUP_COMMAND} for a component. The lookup
+ * treats a name as a package, falling back to a tag in auro-formkit's manifest
+ * when no such package exists. So a formkit element is named by its canonical
+ * tag without `auro-` (`auro-checkbox-group` → `checkbox-group`), and any other
+ * element by its package without `auro-` (`auro-alaska` → `icon`), since its
+ * tag needn't match a package. Never the project's custom tag.
+ */
+function lookupName(component: ResolvedComponent): string {
+  return component.pkg === FORMKIT_PACKAGE
+    ? component.tagName.replace(/^auro-/u, "")
+    : component.pkg.replace(/^@aurodesignsystem\/auro-/u, "");
+}
 
-  lines.push("");
-  lines.push("Install:");
-  lines.push(`  npm i ${pkg}`);
-  lines.push(`  import { ${decl.name} } from "${importPath}";`);
-  lines.push(`  ${decl.name}.register('${tag}');`);
+/**
+ * Renders one "Installed Components" table row: the component's tag, class,
+ * import, version, lookup name, and summary.
+ */
+function componentRow(component: ResolvedComponent, tag: string): string {
+  const { declaration: decl, importPath, version } = component;
+  return `| \`<${tag}>\` | \`${decl.name}\` | \`${importPath}\` | ${version} | \`${lookupName(component)}\` | ${summaryOf(component)} |`;
+}
 
-  lines.push(...apiBodyLines(decl));
-
+/**
+ * Renders the "Looking up a component's API" subsection: how to get a
+ * component's full API on demand, for the installed version. Names the project's generated type
+ * files only when this run writes them.
+ */
+function apiLookupSection(
+  components: readonly ResolvedComponent[],
+  typeFiles: readonly string[],
+): string {
+  const example = lookupName(components[0]);
+  const lines = [
+    "### Looking up a component's API",
+    "",
+    "This guide doesn't repeat each component's API. Before you use an attribute,",
+    "property, slot, event or CSS part you haven't confirmed, look it up for the",
+    "installed version:",
+    "",
+    "- Run this command with the component's **Lookup** name from the table:",
+    `  \`${API_LOOKUP_COMMAND} <name>\`. For example:`,
+    `  \`${API_LOOKUP_COMMAND} ${example}\`.`,
+    "  It prints the attributes with their allowed values and defaults,",
+    "  properties, methods, slots, events, CSS parts and CSS custom properties,",
+    "  read from the installed package. Add `--json` for the raw manifest entry.",
+    "  It shows the default `auro-*` tag and import: use the tag, class and import",
+    "  from the table instead.",
+  ];
+  if (typeFiles.length > 0) {
+    const files = typeFiles.map((file) => `\`${file}\``).join(" and ");
+    const size =
+      typeFiles.length === 1 ? "The file is large" : "The files are large";
+    lines.push(
+      `- The generated types in ${files}`,
+      "  cover every tag in the table: each attribute with its allowed values and",
+      `  documentation, and each event. ${size}, so search for the tag you need`,
+      "  instead of reading the whole file.",
+      "- After editing Auro markup, run the project's type check. It reports any",
+      "  tag, attribute or value that doesn't match the installed API.",
+    );
+  }
   return lines.join("\n");
 }
 
@@ -84,6 +138,11 @@ function componentBlock(component: ResolvedComponent, tag: string): string {
 export interface AgentsMdOptions {
   /** The project uses Svelte, so `AGENTS.md` gets the Svelte notes. */
   svelte?: boolean;
+  /**
+   * The generated framework type files this run writes, such as
+   * `auro-types/auro-jsx.d.ts`. `AGENTS.md` names them as an API source.
+   */
+  typeFiles?: readonly string[];
 }
 
 /**
@@ -177,28 +236,22 @@ function svelteNotes(
 }
 
 /**
- * Render the canonical `AGENTS.md`: the frozen header + coding rules, the Svelte
+ * Renders the canonical `AGENTS.md`: the frozen header + coding rules, the Svelte
  * notes when the project uses Svelte, an Installed Components table with one row
- * per component, a fenced API section per component (with its resolved tag +
- * install/register snippet), and the frozen Regeneration note. Components are
- * emitted in the order given, so a caller controls listing order by ordering the
- * input. Passing an empty list yields a valid document with just the table
- * header and no component rows/sections.
+ * per component (resolved tag, class, import, version, lookup name, summary)
+ * followed by how to look up a component's full API, and the frozen
+ * Regeneration note. Components are emitted in the order given, so a caller
+ * controls listing order by ordering the input. Passing an empty list yields a
+ * valid document with just the table header and no rows or lookup section.
  */
 export function generateAgentsMd(
   components: readonly ResolvedComponent[],
   resolvedTags: ReadonlyMap<string, string> = new Map(),
   options: AgentsMdOptions = {},
 ): string {
-  const rows = components.map((component) => {
-    const tag = displayTag(component, resolvedTags);
-    return `| \`<${tag}>\` | \`${component.pkg}\` | ${component.version} | \`${component.importPath}\` |`;
-  });
-
-  const sections = components.map((component) => {
-    const tag = displayTag(component, resolvedTags);
-    return `### \`<${tag}>\`\n\n\`\`\`\n${componentBlock(component, tag)}\n\`\`\``;
-  });
+  const rows = components.map((component) =>
+    componentRow(component, displayTag(component, resolvedTags)),
+  );
 
   const installedLines = [
     "## Installed Components",
@@ -206,8 +259,11 @@ export function generateAgentsMd(
     INSTALLED_TABLE_HEADER,
     ...rows,
   ];
-  if (sections.length > 0) {
-    installedLines.push("", sections.join("\n\n"));
+  if (components.length > 0) {
+    installedLines.push(
+      "",
+      apiLookupSection(components, options.typeFiles ?? []),
+    );
   }
   const installedSection = installedLines.join("\n");
 

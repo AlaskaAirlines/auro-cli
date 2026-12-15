@@ -109,6 +109,6 @@ test("AGENTS.md pins monorepo subpath imports and resolved custom tags", () => {
   // The resolved (prefixed / overridden) tags are used, not the bare auro-* tag.
   assert.match(AGENTS_MD, /<myapp-button>/u, "default-prefixed tag applied");
   assert.match(AGENTS_MD, /<legacy-input>/u, "per-component override applied");
-  // Registration snippet uses the resolved tag.
-  assert.match(AGENTS_MD, /AuroInput\.register\('legacy-input'\)/u);
+  // The row pairs the resolved tag with the class to register under it.
+  assert.match(AGENTS_MD, /^\| `<legacy-input>` \| `AuroInput` \|/mu);
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import process from "node:process";
 import { test } from "node:test";
 import { runComponent } from "../src/commands/component.ts";
@@ -477,4 +478,81 @@ test("a component in neither its own package nor formkit still exits 1 as not pu
     2,
     "own package tried, then the monorepo, before giving up",
   );
+});
+
+test("a formkit group or option element imports from its parent component's subpath", async (t) => {
+  // formkit exports one subpath per component folder (`./auro-checkbox`,
+  // `./auro-menu`, …), never one per child element, so the import comes from the
+  // folder the manifest puts the element in.
+  const formkitManifest = await readFile(
+    new URL(
+      "./fixtures/packages/auro-formkit/custom-elements.json",
+      import.meta.url,
+    ),
+    "utf-8",
+  );
+  for (const [name, tag, parent] of [
+    ["checkbox-group", "auro-checkbox-group", "auro-checkbox"],
+    ["radio-group", "auro-radio-group", "auro-radio"],
+    ["counter-group", "auro-counter-group", "auro-counter"],
+    ["menuoption", "auro-menuoption", "auro-menu"],
+  ]) {
+    await t.test(name, async (t) => {
+      const cwd = await tempCwd(t); // empty → nothing installed
+      t.mock.method(process, "cwd", () => cwd);
+      t.mock.method(process, "exit", () => {
+        throw new Error("should not exit on success");
+      });
+      const stdout = captureWrite(t, process.stdout);
+      captureError(t);
+      t.mock.method(globalThis, "fetch", async (url: string) =>
+        /auro-formkit/.test(String(url))
+          ? new Response(formkitManifest, { status: 200 })
+          : new Response(null, { status: 404 }),
+      );
+
+      await runComponent(name, {});
+
+      const out = stdout();
+      assert.match(out, new RegExp(`^${tag} `, "mu"), "the element renders");
+      assert.match(
+        out,
+        new RegExp(`import "@aurodesignsystem/auro-formkit/${parent}";`),
+        "the import is the parent component's subpath",
+      );
+      assert.doesNotMatch(
+        out,
+        new RegExp(`auro-formkit/${tag}"`),
+        "no import of a subpath formkit doesn't export",
+      );
+    });
+  }
+});
+
+test("a formkit-only element resolves offline from a locally installed formkit", async (t) => {
+  const cwd = await tempCwd(t);
+  await installRealPackage(cwd, "auro-formkit");
+  t.mock.method(process, "cwd", () => cwd);
+  t.mock.method(process, "exit", () => {
+    throw new Error("should not exit on success");
+  });
+  const stdout = captureWrite(t, process.stdout);
+  captureError(t);
+  // No network at all: every request fails.
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => {
+    throw new TypeError("fetch failed");
+  });
+
+  await runComponent("counter-group", {});
+
+  const out = stdout();
+  assert.match(out, /^auro-counter-group /mu);
+  assert.match(out, /import "@aurodesignsystem\/auro-formkit\/auro-counter";/);
+  for (const call of fetchMock.mock.calls) {
+    assert.doesNotMatch(
+      String(call.arguments[0]),
+      /unpkg/,
+      "the manifest came from the local install, not unpkg",
+    );
+  }
 });
