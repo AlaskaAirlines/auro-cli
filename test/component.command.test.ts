@@ -405,3 +405,76 @@ test("a redirected component whose tag is absent from the aggregate exits 1", as
     return true;
   });
 });
+
+test("a formkit-only component with no package of its own resolves from the monorepo", async (t) => {
+  const cwd = await tempCwd(t); // empty → nothing installed
+  t.mock.method(process, "cwd", () => cwd);
+  t.mock.method(process, "exit", () => {
+    throw new Error("should not exit on success");
+  });
+  const stdout = captureWrite(t, process.stdout);
+  const stderr = captureError(t);
+  // `auro-counter` was never published on its own: its package 404s, and the
+  // element is documented only in the monorepo aggregate.
+  const fetchMock = t.mock.method(globalThis, "fetch", async (url: string) =>
+    /auro-formkit/.test(String(url))
+      ? new Response(
+          JSON.stringify(aggregateManifest("auro-counter", "auro-select")),
+          { status: 200 },
+        )
+      : new Response(null, { status: 404 }),
+  );
+
+  await runComponent("counter", {});
+
+  const out = stdout();
+  assert.match(out, /auro-counter/, "the requested element renders");
+  assert.match(
+    out,
+    /import "@aurodesignsystem\/auro-formkit\/auro-counter";/,
+    "install snippet imports the formkit subpath",
+  );
+  assert.match(out, /npm i @aurodesignsystem\/auro-formkit\n/);
+  assert.doesNotMatch(
+    out,
+    /auro-select/,
+    "the aggregate CEM is filtered down to the one requested tag",
+  );
+  assert.doesNotMatch(
+    stderr(),
+    /legacy standalone/,
+    "no legacy-redirect note for a component that never had a standalone",
+  );
+  assert.equal(
+    fetchMock.mock.callCount(),
+    2,
+    "own package tried first, then the monorepo",
+  );
+});
+
+test("a component in neither its own package nor formkit still exits 1 as not published", async (t) => {
+  const cwd = await tempCwd(t);
+  t.mock.method(process, "cwd", () => cwd);
+  captureError(t);
+  t.mock.method(process, "exit", (code?: number): never => {
+    throw new ExitError(code);
+  });
+  const fetchMock = t.mock.method(globalThis, "fetch", async (url: string) =>
+    /auro-formkit/.test(String(url))
+      ? new Response(
+          JSON.stringify(aggregateManifest("auro-counter", "auro-select")),
+          { status: 200 },
+        )
+      : new Response(null, { status: 404 }),
+  );
+
+  await assert.rejects(runComponent("nonexistent", {}), (err: ExitError) => {
+    assert.equal(err.code, 1);
+    return true;
+  });
+  assert.equal(
+    fetchMock.mock.callCount(),
+    2,
+    "own package tried, then the monorepo, before giving up",
+  );
+});

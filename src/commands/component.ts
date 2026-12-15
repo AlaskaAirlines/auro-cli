@@ -46,6 +46,10 @@ interface ResolvedSource {
  * project — matching what the user has, and steering everyone else onto formkit
  * rather than the deprecated standalone. An explicit `--tag` always pins the
  * standalone package (formkit versions its own line), so it bypasses the redirect.
+ *
+ * Any other name is fetched as its own package. When no such package publishes a
+ * manifest, the component is looked up in the formkit monorepo's manifest, since
+ * some form components (such as `auro-counter`) have only ever shipped there.
  */
 async function resolveSource(
   pkg: string,
@@ -80,7 +84,37 @@ async function resolveSource(
     };
   }
 
-  return plain(await fetchManifest(pkg));
+  const own = await fetchManifest(pkg);
+  if (own.manifest || own.transient) {
+    return plain(own);
+  }
+
+  // No package of its own: some form components (`auro-counter`, `auro-helptext`,
+  // …) were only ever published inside auro-formkit, whose one aggregate manifest
+  // documents every element. Show the component from there when formkit has it;
+  // otherwise keep the original not-published result.
+  const tag = formkitTagFor(pkg);
+  const formkit = await fetchManifest(FORMKIT_PACKAGE);
+  if (!formkit.manifest || !documentsTag(formkit.manifest as Manifest, tag)) {
+    return plain(own);
+  }
+  return {
+    headerPkg: FORMKIT_PACKAGE,
+    installPkg: FORMKIT_PACKAGE,
+    importSpecifier: formkitSubpathFor(pkg),
+    tagFilter: tag,
+    redirectedToFormkit: false,
+    result: formkit,
+  };
+}
+
+/** True when the manifest declares a registered custom element with this tag. */
+function documentsTag(manifest: Manifest, tag: string): boolean {
+  return (manifest.modules ?? []).some((module) =>
+    (module.declarations ?? []).some(
+      (decl) => decl.customElement && decl.tagName === tag,
+    ),
+  );
 }
 
 /**
