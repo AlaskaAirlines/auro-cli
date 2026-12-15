@@ -46,6 +46,7 @@ import {
   type EditorSelection,
   type EditorTarget,
 } from "#init/editors/detect.js";
+import { JSX_TYPES_PATH, SVELTE_TYPES_PATH } from "#init/editors/layout.js";
 import { verifyEditorWiring } from "#init/editors/verify.js";
 import {
   type EditorWriteReport,
@@ -660,11 +661,16 @@ export async function runInit(options: InitOptions): Promise<void> {
   // Existing CLAUDE.md/AGENTS.md content is the team's own: add an Auro section
   // to it rather than overwrite it. AGENTS.md gets the Svelte notes when the
   // project uses Svelte: it's detected, or the team turned on the Svelte types.
+  // It names the type files this run writes as a place to look up an API.
+  const typeFiles = [
+    ...(editorSelection.jsx ? [JSX_TYPES_PATH] : []),
+    ...(editorSelection.svelte ? [SVELTE_TYPES_PATH] : []),
+  ];
   const groundingWrites = await planGroundingWrites(
     cwd,
     components,
     plan.resolvedTags,
-    { svelte: detectSvelte(cwd) || editorSelection.svelte },
+    { svelte: detectSvelte(cwd) || editorSelection.svelte, typeFiles },
   );
 
   const writeSpinner = ora("Writing generated files...").start();

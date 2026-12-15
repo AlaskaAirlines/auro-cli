@@ -109,27 +109,90 @@ test("groundingFiles returns AGENTS.md then CLAUDE.md with their contents", () =
 
 test("a component with no resolved tag falls back to its bare auro-* tag", () => {
   const output = generateAgentsMd([BUTTON]); // no resolvedTags map
-  assert.match(output, /<auro-button>/u, "bare tag used in the table");
   assert.match(
     output,
-    /AuroButton\.register\('auro-button'\)/u,
-    "register snippet uses the bare tag",
+    /^\| `<auro-button>` \| `AuroButton` \|/mu,
+    "bare tag used in the table",
   );
 });
 
-test("generateAgentsMd emits a monorepo component's subpath import and register call", () => {
+test("generateAgentsMd lists a monorepo component's class, subpath import and lookup name", () => {
   const output = generateAgentsMd([INPUT], RESOLVED_TAGS);
-  assert.match(
-    output,
-    /import \{ AuroInput \} from "@aurodesignsystem\/auro-formkit\/auro-input\/class";/u,
-    "binds the class from the subpath export it resolved to",
+  assert.ok(
+    output.includes(
+      "| `<legacy-input>` | `AuroInput` | `@aurodesignsystem/auro-formkit/auro-input/class` | 6.1.0 | `input` | A text input field with built-in validation. |",
+    ),
+    "one row with the resolved tag, class, subpath import, version, lookup name and summary",
   );
-  assert.match(
-    output,
-    /npm i @aurodesignsystem\/auro-formkit\b/u,
-    "installs the package",
+});
+
+test("generateAgentsMd doesn't inline component APIs", () => {
+  const output = generateAgentsMd([BUTTON, INPUT], RESOLVED_TAGS);
+  assert.doesNotMatch(output, /^Attributes \(/mu);
+  assert.doesNotMatch(output, /^Install:/mu);
+  assert.doesNotMatch(output, /Disables the button\./u, "no attribute docs");
+});
+
+test("generateAgentsMd tells assistants how to look up an API, with the safe npx form", () => {
+  const output = generateAgentsMd([BUTTON, INPUT], RESOLVED_TAGS);
+  assert.match(output, /^### Looking up a component's API$/mu);
+  assert.ok(
+    output.includes(
+      "`npx --package=@aurodesignsystem/auro-cli auro component button`",
+    ),
+    "the example uses the first component's lookup name",
   );
-  assert.match(output, /AuroInput\.register\('legacy-input'\)/u);
+  assert.doesNotMatch(
+    output,
+    /npx auro /u,
+    "never the bare form, which can run the unrelated `auro` package",
+  );
+});
+
+test("the lookup section names the generated type files only when they're written", () => {
+  const without = generateAgentsMd([BUTTON], RESOLVED_TAGS);
+  assert.doesNotMatch(without, /auro-types\//u);
+
+  const jsx = generateAgentsMd([BUTTON], RESOLVED_TAGS, {
+    typeFiles: ["auro-types/auro-jsx.d.ts"],
+  });
+  assert.match(
+    jsx,
+    /types in `auro-types\/auro-jsx\.d\.ts`\n {2}cover every tag/u,
+  );
+  assert.match(jsx, /The file is large, so search/u);
+
+  const both = generateAgentsMd([BUTTON], RESOLVED_TAGS, {
+    typeFiles: ["auro-types/auro-jsx.d.ts", "auro-types/auro-svelte.d.ts"],
+  });
+  assert.match(
+    both,
+    /`auro-types\/auro-jsx\.d\.ts` and `auro-types\/auro-svelte\.d\.ts`\n {2}cover every tag/u,
+  );
+  assert.match(both, /The files are large, so search/u);
+});
+
+test("a summary is one table-safe line: the summary, else the description's first sentence", () => {
+  const withSummary: ResolvedComponent = {
+    ...BUTTON,
+    declaration: {
+      ...BUTTON.declaration,
+      summary: "A button | with a pipe.",
+      description: "Ignored when there's a summary.",
+    },
+  };
+  const longDescription: ResolvedComponent = {
+    ...BUTTON,
+    declaration: {
+      ...BUTTON.declaration,
+      description: "A button.\n\nIt has many features. See the docs.",
+    },
+  };
+  assert.match(
+    generateAgentsMd([withSummary]),
+    /\| A button \\\| with a pipe\. \|$/mu,
+  );
+  assert.match(generateAgentsMd([longDescription]), /\| A button\. \|$/mu);
 });
 
 test("generateAgentsMd yields a valid document with no installed components", () => {
@@ -139,10 +202,13 @@ test("generateAgentsMd yields a valid document with no installed components", ()
     "the section is still present",
   );
   assert.ok(
-    output.includes("| Tag | Package | Version | Import |"),
+    output.includes("| Tag | Class | Import | Version | Lookup | Summary |"),
     "the table header is still present",
   );
-  assert.ok(!output.includes("### `<"), "but no per-component sections");
+  assert.ok(
+    !output.includes("### Looking up"),
+    "but no lookup section with nothing to look up",
+  );
   assert.ok(output.endsWith("\n"), "ends with a single trailing newline");
 });
 

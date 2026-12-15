@@ -296,7 +296,7 @@ auro init --prefix myapp-
 
 | File | What it's for |
 | --- | --- |
-| `AGENTS.md` | Grounding for AI assistants: each installed component, its tag, how to import and register it, and its API. In a Svelte project it also explains Svelte's accessibility warnings on Auro elements, and when to silence them. If the file already exists, `auro init` adds an Auro section between markers and leaves the rest alone. Re-running updates only that section. |
+| `AGENTS.md` | Grounding for AI assistants: the Auro coding rules, and a table of each installed component with its tag, class, import path, version, lookup name, and a one-line summary. It doesn't inline each component's API, because assistants load the file into every session: it tells them to look an API up with `auro component <name>` or in the generated types. In a Svelte project it also explains Svelte's accessibility warnings on Auro elements, and when to silence them. If the file already exists, `auro init` adds an Auro section between markers and leaves the rest alone. Re-running updates only that section. |
 | `CLAUDE.md` | Points Claude Code at `AGENTS.md` (`@AGENTS.md`). An existing file gets the same Auro section treatment. |
 | `auro.config.json` | Records each component's tag and your editor-target choices, so later runs, including in CI, give the same result without prompting. |
 
@@ -368,9 +368,14 @@ auro cem --output dist/custom-elements.aggregate.json
 
 #### `auro component <name>`
 
-Looks up a single Auro component's API — attributes, properties/methods, slots, events, and CSS parts — from its Custom Elements Manifest. Useful for humans and for AI coding assistants that call the CLI in a tool-use loop to avoid guessing an API.
+Looks up a single Auro component's API (attributes, properties and methods, slots, events, and CSS parts) from its Custom Elements Manifest. Useful for humans and for AI coding assistants that call the CLI in a tool-use loop to avoid guessing an API.
 
-If the component is installed in the current project's `node_modules`, its manifest is read locally so the API matches the version you actually have — the success line shows `(local vX.Y.Z)`. Otherwise it's fetched from unpkg (shown as `(unpkg)`). Passing an explicit `--tag`/version always fetches that version from unpkg.
+If the component is installed in the current project's `node_modules`, its manifest is read locally so the API matches the version you actually have, and the success line shows `(local vX.Y.Z)`. Otherwise it's fetched from unpkg (shown as `(unpkg)`). Passing an explicit `--tag`/version always fetches that version from unpkg.
+
+The name is treated as a package, and every element that package documents is shown. For example, `auro component icon` shows both `<auro-icon>` and `<auro-alaska>`. Form components work differently, because they ship in `@aurodesignsystem/auro-formkit`:
+
+- A form element that only ever shipped in auro-formkit, such as `counter` or `checkbox-group`, has no package of its own. It's shown from auro-formkit's manifest, read from the project's installed copy when there is one. Its import is the auro-formkit subpath of the component it belongs to, so `checkbox-group` imports `@aurodesignsystem/auro-formkit/auro-checkbox`.
+- A form component that used to ship on its own, such as `input`, is shown from auro-formkit too, unless the old standalone package is installed in the project. Use `--tag` to look up a version of the standalone package instead.
 
 #### Options
 
