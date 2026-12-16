@@ -8,8 +8,10 @@
  */
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { access, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import process from "node:process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -494,6 +496,8 @@ test("splitTagDeclarations splits the framework types into the types and the tag
   assert.doesNotMatch(split.types, /^declare (module|global)\b/m);
   assert.match(split.tagDeclarations, /^declare (module|global)\b/);
   assert.ok(split.referencedTypes.includes("CustomElements"));
+  assert.ok(split.referencedTypes.includes("SvelteElements"));
+  assert.match(split.types, /^export declare namespace SvelteElements \{/m);
   // Nothing is lost or duplicated, only the whitespace between the halves.
   const squash = (text: string) => text.replace(/\s+/g, " ").trim();
   assert.equal(
@@ -581,6 +585,196 @@ test("a consumer with skipLibCheck: false type-checks the package with no errors
   );
 
   assert.deepEqual(errors, []);
+});
+
+/**
+ * A consumer that sets standard handlers and global attributes on `auro-thing`
+ * in Svelte markup and in the JSX element map Preact and Solid use, and checks
+ * that a component attribute keeps its own type. Imports the package from
+ * `entry`.
+ */
+function markupConsumer(entry: string): string {
+  return [
+    `import type { CustomElements } from "${entry}";`,
+    'type Svelte = svelteHTML.IntrinsicElements["auro-thing"];',
+    "export const svelte: Svelte = {",
+    "  onclick: (e: MouseEvent) => e.button,",
+    '  "on:click": (e: MouseEvent) => e.button,',
+    "  onkeydown: (e: KeyboardEvent) => e.key,",
+    '  "aria-label": "Save",',
+    "  tabindex: 0,",
+    '  role: "button",',
+    '  "data-test": "save",',
+    "  id: null,",
+    '  variant: "secondary",',
+    "};",
+    "// @ts-expect-error A component attribute keeps its own type.",
+    'export const badSvelte: Svelte = { variant: "bogus" };',
+    'type Jsx = CustomElements["auro-thing"];',
+    "export const jsx: Jsx = {",
+    "  onClick: (e: MouseEvent) => e.button,",
+    "  onKeyDown: (e: KeyboardEvent) => e.key,",
+    '  "aria-label": "Save",',
+    "  tabIndex: 0,",
+    '  variant: "primary",',
+    "};",
+    "// @ts-expect-error A component attribute keeps its own type.",
+    'export const badJsx: Jsx = { variant: "bogus" };',
+    "",
+  ].join("\n");
+}
+
+test("Svelte and JSX markup can use standard handlers and global attributes on an element", async (t) => {
+  const cwd = await tempCwd(t);
+  await stageProject(cwd);
+
+  const result = emitTypeDeclarations({ cwd });
+  assert.equal(result.frameworkTypesError, undefined);
+
+  const jsx = await readFile(
+    path.join(cwd, "dist/custom-element-jsx.d.ts"),
+    "utf-8",
+  );
+  assert.match(jsx, /^export declare namespace SvelteElements \{/m);
+  assert.match(
+    jsx,
+    /interface IntrinsicElements extends SvelteElements\.CustomElements \{\}/,
+  );
+  assert.deepEqual(consumerErrors(cwd, markupConsumer("./dist/index.js")), []);
+});
+
+test("the registered entry adds the Svelte tag with standard handlers and global attributes", async (t) => {
+  const cwd = await tempCwd(t);
+  await stageProject(cwd, { packageFields: REGISTERED_ENTRY });
+
+  const result = emitTypeDeclarations({ cwd });
+  assert.equal(result.frameworkTypesError, undefined);
+
+  const registered = await readFile(
+    path.join(cwd, "dist/registered.d.ts"),
+    "utf-8",
+  );
+  assert.match(
+    registered,
+    /^import type \{ [^}]*\bSvelteElements\b[^}]*\} from "\.\/custom-element-jsx\.js";/,
+  );
+  assert.deepEqual(
+    consumerErrors(cwd, markupConsumer("./dist/registered.js")),
+    [],
+  );
+  // The class entry adds no Svelte tag.
+  const classErrors = consumerErrors(
+    cwd,
+    'import "./dist/index.js";\nexport type T = svelteHTML.IntrinsicElements["auro-thing"];\n',
+  );
+  assert.equal(classErrors.length, 1);
+});
+
+/**
+ * The Svelte components a consumer writes, keyed by file name. They use the
+ * markup from the AB#1700043 repro. Svelte 5 doesn't allow `on:click` and
+ * `onclick` in one component, so the Svelte 4 directive gets its own file.
+ */
+const SVELTE_MARKUP = {
+  "App.svelte": [
+    '<script lang="ts">',
+    '  import "../dist/index.js";',
+    "  const save = (event: MouseEvent) => event.button;",
+    "</script>",
+    "",
+    "<auro-thing onclick={save}>Save</auro-thing>",
+    '<auro-thing aria-label="Save" aria-pressed="true">Save</auro-thing>',
+    '<auro-thing data-testid="status">New</auro-thing>',
+    '<auro-thing tabindex="0" role="button">New</auro-thing>',
+    '<auro-thing variant="secondary">Save</auro-thing>',
+    "",
+  ].join("\n"),
+  "Legacy.svelte": [
+    '<script lang="ts">',
+    '  import "../dist/index.js";',
+    "  const save = (event: MouseEvent) => event.button;",
+    "</script>",
+    "",
+    "<auro-thing on:click={save}>Save</auro-thing>",
+    "",
+  ].join("\n"),
+  "Bad.svelte": [
+    '<script lang="ts">',
+    '  import "../dist/index.js";',
+    "</script>",
+    "",
+    '<auro-thing variant="bogus">Save</auro-thing>',
+    "",
+  ].join("\n"),
+};
+
+/**
+ * Runs `svelte-check` over the Svelte components in `cwd/src` and returns each
+ * error as `<file>: <message>`. Unlike {@link consumerErrors}, this merges the
+ * generated types with Svelte's own `svelteHTML` declarations, as a consumer's
+ * editor and CI do.
+ */
+function svelteCheckErrors(cwd: string): string[] {
+  const result = spawnSync(
+    process.execPath,
+    [
+      path.join(CLI_NODE_MODULES, "svelte-check", "bin", "svelte-check"),
+      "--workspace",
+      cwd,
+      "--tsconfig",
+      "./tsconfig.json",
+      "--output",
+      "machine-verbose",
+    ],
+    { cwd, encoding: "utf-8" },
+  );
+  if (!result.stdout.includes("COMPLETED")) {
+    throw new Error(`svelte-check didn't finish:\n${result.stderr}`);
+  }
+  return result.stdout
+    .split("\n")
+    .map((line) => line.match(/^\d+ (\{.*\})$/)?.[1])
+    .filter((json): json is string => json !== undefined)
+    .map((json) => JSON.parse(json))
+    .filter((diagnostic) => diagnostic.type === "ERROR")
+    .map((diagnostic) => `${diagnostic.filename}: ${diagnostic.message}`);
+}
+
+test("svelte-check accepts standard handlers and global attributes on an element in Svelte markup", async (t) => {
+  const cwd = await tempCwd(t);
+  await stageProject(cwd);
+  await symlink(
+    path.join(CLI_NODE_MODULES, "svelte"),
+    path.join(cwd, "node_modules", "svelte"),
+    "junction",
+  );
+  await writeFile(
+    path.join(cwd, "tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        module: "esnext",
+        moduleResolution: "bundler",
+        target: "es2022",
+        skipLibCheck: false,
+        noEmit: true,
+        types: [],
+      },
+      include: ["src"],
+    }),
+  );
+  await mkdir(path.join(cwd, "src"), { recursive: true });
+  for (const [name, source] of Object.entries(SVELTE_MARKUP)) {
+    await writeFile(path.join(cwd, "src", name), source);
+  }
+
+  const result = emitTypeDeclarations({ cwd });
+  assert.equal(result.frameworkTypesError, undefined);
+
+  const errors = svelteCheckErrors(cwd);
+  // A component attribute keeps its own type.
+  assert.equal(errors.length, 1, errors.join("\n"));
+  assert.match(errors[0], /^src[\\/]Bad\.svelte: .*"bogus"/s);
 });
 
 test("without a lit dependency the class extends HTMLElement", async (t) => {
