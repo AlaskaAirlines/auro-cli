@@ -8,7 +8,7 @@ import {
   formkitTagFor,
   isLegacyFormkitPackage,
 } from "#static/formkitMigration.js";
-import type { Manifest } from "#utils/cem.js";
+import type { CemModule, Manifest } from "#utils/cem.js";
 import {
   fetchManifest,
   type ManifestFetchResult,
@@ -39,13 +39,19 @@ interface ResolvedSource {
 }
 
 /**
- * Decide where a component's manifest comes from and how to present it.
+ * Decides where a component's manifest comes from and how to present it.
  *
  * A legacy standalone form package (one `auro-formkit` now ships) is fetched from
  * the **monorepo** unless that standalone is *actually installed* in the current
- * project — matching what the user has, and steering everyone else onto formkit
+ * project, which matches what the user has and steers everyone else onto formkit
  * rather than the deprecated standalone. An explicit `--tag` always pins the
  * standalone package (formkit versions its own line), so it bypasses the redirect.
+ *
+ * Any other name is fetched as its own package. When no such package publishes a
+ * manifest, the component is looked up in the formkit monorepo's manifest, since
+ * some form elements (such as `auro-counter` and `auro-counter-group`) have only
+ * ever shipped there. Installed copies are read before anything is fetched, so a
+ * project with formkit installed can look these up offline.
  */
 async function resolveSource(
   pkg: string,
@@ -80,7 +86,73 @@ async function resolveSource(
     };
   }
 
-  return plain(await fetchManifest(pkg));
+  // Some form elements (`auro-counter`, `auro-counter-group`, …) were only ever
+  // published inside auro-formkit, whose one aggregate manifest documents every
+  // element. Show such an element from there when formkit has it. Installed
+  // copies come first, so the lookup works offline when formkit is installed.
+  const tag = formkitTagFor(pkg);
+  const fromFormkit = (
+    result: ManifestFetchResult,
+  ): ResolvedSource | undefined => {
+    const module = result.manifest
+      ? moduleDeclaring(result.manifest as Manifest, tag)
+      : undefined;
+    return module
+      ? {
+          headerPkg: FORMKIT_PACKAGE,
+          installPkg: FORMKIT_PACKAGE,
+          importSpecifier: formkitImportFor(module, tag),
+          tagFilter: tag,
+          redirectedToFormkit: false,
+          result,
+        }
+      : undefined;
+  };
+
+  const ownLocal = await fetchManifest(pkg, { allowNetwork: false });
+  if (ownLocal.manifest) {
+    return plain(ownLocal);
+  }
+  const localFormkit = fromFormkit(
+    await fetchManifest(FORMKIT_PACKAGE, { allowNetwork: false }),
+  );
+  if (localFormkit) {
+    return localFormkit;
+  }
+
+  const own = await fetchManifest(pkg, { preferLocal: false });
+  if (own.manifest || own.transient) {
+    return plain(own);
+  }
+  // Otherwise keep the original not-published result.
+  return (
+    fromFormkit(await fetchManifest(FORMKIT_PACKAGE, { preferLocal: false })) ??
+    plain(own)
+  );
+}
+
+/** Finds the manifest module that declares a registered element with this tag. */
+function moduleDeclaring(
+  manifest: Manifest,
+  tag: string,
+): CemModule | undefined {
+  return (manifest.modules ?? []).find((module) =>
+    (module.declarations ?? []).some(
+      (decl) => decl.customElement && decl.tagName === tag,
+    ),
+  );
+}
+
+/**
+ * Gets the formkit import for an element: the subpath of the component it
+ * belongs to. formkit exports one subpath per component folder, and that entry
+ * registers every element in the folder, so `auro-checkbox-group`
+ * (`components/checkbox/…`) imports from `auro-formkit/auro-checkbox`. Falls
+ * back to the element's own tag when the module path isn't in a component folder.
+ */
+function formkitImportFor(module: CemModule, tag: string): string {
+  const folder = /^components\/([^/]+)\//u.exec(module.path ?? "")?.[1];
+  return `${FORMKIT_PACKAGE}/${folder ? `auro-${folder}` : tag}`;
 }
 
 /**

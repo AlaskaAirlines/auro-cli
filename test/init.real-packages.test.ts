@@ -17,7 +17,9 @@ import path from "node:path";
 import process from "node:process";
 import { type TestContext, test } from "node:test";
 import ts from "typescript";
+import { runComponent } from "../src/commands/component.ts";
 import { runInit } from "../src/commands/init.ts";
+import { API_LOOKUP_COMMAND } from "../src/init/layout.ts";
 import { captureWrite, installRealPackage, tempCwd } from "./support.ts";
 
 /** The vendored real packages, by fixture directory. */
@@ -70,11 +72,38 @@ async function exportKeys(cwd: string, pkg: string): Promise<string[]> {
   return Object.keys(pkgJson.exports ?? {});
 }
 
-/** Each AGENTS.md Install snippet's import + register lines. */
-function installSnippets(agents: string): string[] {
+/** One row of the AGENTS.md "Installed Components" table. */
+interface ComponentRow {
+  tag: string;
+  className: string;
+  importPath: string;
+  lookup: string;
+}
+
+/** The rows of the AGENTS.md "Installed Components" table. */
+function componentRows(agents: string): ComponentRow[] {
   return [
-    ...agents.matchAll(/^ {2}(import .*;)\n {2}(.*\.register\(.*\);)$/gmu),
-  ].map((match) => `${match[1]}\n${match[2]}`);
+    ...agents.matchAll(
+      /^\| `<([^>]+)>` \| `(\w+)` \| `([^`]+)` \| [^|]+ \| `([^`]+)` \| .* \|$/gmu,
+    ),
+  ].map(([, tag, className, importPath, lookup]) => ({
+    tag,
+    className,
+    importPath,
+    lookup,
+  }));
+}
+
+/**
+ * The import + register lines an assistant writes from each table row, as rule 2
+ * of the coding rules tells it to: the listed class, from the listed path,
+ * registered under the listed tag.
+ */
+function installSnippets(agents: string): string[] {
+  return componentRows(agents).map(
+    ({ tag, className, importPath }) =>
+      `import { ${className} } from "${importPath}";\n${className}.register('${tag}');`,
+  );
 }
 
 test("every generated import path is an entry the real package exports", async (t) => {
@@ -85,28 +114,22 @@ test("every generated import path is an entry the real package exports", async (
     "utf-8",
   );
 
-  const tableImports = [
-    ...agents.matchAll(/^\| `<[^>]+>` \| `[^`]+` \| [^|]+ \| `([^`]+)` \|$/gmu),
-  ].map((match) => match[1]);
-  const snippetImports = [
-    ...agents.matchAll(/^ {2}import \{ \w+ \} from "([^"]+)";$/gmu),
-  ].map((match) => match[1]);
+  const tableImports = componentRows(agents).map((row) => row.importPath);
   const jsxImports = [
     ...jsx.matchAll(/^import type \{[^}]*\} from "([^"]+)";$/gmu),
   ].map((match) => match[1]);
 
-  // One row and one snippet per public component: button, 14 formkit, 2 each
-  // for icon/tail/toast. Formkit 6.1's internal elements (`auro-bibtemplate`,
+  // One row per public component: button, 14 formkit, 2 each for
+  // icon/tail/toast. Formkit 6.1's internal elements (`auro-bibtemplate`,
   // `auro-formkit-calendar`, …) are exported by no entry, so they are left out.
   assert.equal(tableImports.length, 21);
-  assert.equal(snippetImports.length, 21);
   assert.doesNotMatch(
     agents,
     /<myapp-(bibtemplate|formkit-calendar|counter-button|counter-wrapper)/u,
   );
   assert.ok(jsxImports.length > 0);
 
-  for (const specifier of [...tableImports, ...snippetImports, ...jsxImports]) {
+  for (const specifier of [...tableImports, ...jsxImports]) {
     const { pkg, subpath } = splitSpecifier(specifier);
     assert.ok(
       (await exportKeys(cwd, pkg)).includes(subpath),
@@ -116,21 +139,60 @@ test("every generated import path is an entry the real package exports", async (
 
   // Components that share a module share its entry, rather than a subpath
   // named after their own tag.
-  assert.match(
-    agents,
-    /`<myapp-checkbox-group>` \| `@aurodesignsystem\/auro-formkit` \| [^|]+ \| `@aurodesignsystem\/auro-formkit\/auro-checkbox\/class` \|/u,
+  const importOf = (tag: string): string | undefined =>
+    componentRows(agents).find((row) => row.tag === tag)?.importPath;
+  assert.equal(
+    importOf("myapp-checkbox-group"),
+    "@aurodesignsystem/auro-formkit/auro-checkbox/class",
   );
-  assert.match(
-    agents,
-    /`<myapp-alaska>` \| `@aurodesignsystem\/auro-icon` \| [^|]+ \| `@aurodesignsystem\/auro-icon\/class` \|/u,
+  assert.equal(importOf("myapp-alaska"), "@aurodesignsystem/auro-icon/class");
+
+  // A formkit element is looked up by its canonical tag without `auro-`; any
+  // other element by its package, since its tag needn't be a package name.
+  // Never the custom tag.
+  const lookupOf = (tag: string): string | undefined =>
+    componentRows(agents).find((row) => row.tag === tag)?.lookup;
+  assert.equal(lookupOf("myapp-checkbox-group"), "checkbox-group");
+  assert.equal(lookupOf("myapp-alaska"), "icon");
+  assert.equal(lookupOf("myapp-toaster"), "toast");
+  assert.equal(lookupOf("myapp-tail-group"), "tail");
+});
+
+test("every row's lookup name resolves to a manifest that documents that row's tag", async (t) => {
+  const { cwd } = await initRealProject(t);
+  const agents = await readFile(path.join(cwd, "AGENTS.md"), "utf-8");
+  const rows = componentRows(agents);
+  assert.equal(rows.length, 21);
+
+  // Run the lookup as an assistant would, offline: every package that
+  // `auro init` grounded is installed, and nothing else is published.
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(null, { status: 404 }),
   );
+  const stdout = captureWrite(t, process.stdout);
+
+  for (const { tag, lookup } of rows) {
+    const before = stdout().length;
+    await runComponent(lookup, { json: true });
+    const declarations = JSON.parse(stdout().slice(before)) as {
+      tagName?: string;
+    }[];
+    const canonical = tag.replace(/^myapp-/u, "auro-");
+    assert.ok(
+      declarations.some((decl) => decl.tagName === canonical),
+      `${API_LOOKUP_COMMAND} ${lookup} documents <${canonical}>`,
+    );
+  }
 });
 
 test("the JSX and Svelte types and AGENTS.md install snippets type-check against the real packages", async (t) => {
   const { cwd } = await initRealProject(t);
   const agents = await readFile(path.join(cwd, "AGENTS.md"), "utf-8");
 
-  // Copy every Install snippet into a module, as an assistant would.
+  // Write every component's import + register lines into a module, as an
+  // assistant would from the table.
   const snippets = installSnippets(agents);
   assert.equal(snippets.length, 21);
   const snippetFile = path.join(cwd, "snippets.ts");

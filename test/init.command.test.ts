@@ -228,11 +228,11 @@ test("warns when a tag is registered by more than one installed package", async 
   assert.match(err, /auro-card/u);
 
   // The conflict is grounded once (first-detected package wins), not once per
-  // registering package — the generator emits exactly one API section for it.
+  // registering package — the generator emits exactly one table row for it.
   const agents = await readOutput(cwd, "AGENTS.md");
-  const sections = agents.match(/^### `<myapp-widget>`$/gmu) ?? [];
+  const rows = agents.match(/^\| `<myapp-widget>` \|/gmu) ?? [];
   assert.equal(
-    sections.length,
+    rows.length,
     1,
     "the duplicated tag is grounded exactly once in AGENTS.md",
   );

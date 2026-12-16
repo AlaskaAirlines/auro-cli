@@ -108,13 +108,12 @@ export function formatDeclaration(
 }
 
 /**
- * Render the API sections of a declaration — Attributes, Properties & Methods,
- * Slots, Events, and (when present) CSS Parts / CSS Custom Properties — as a list
- * of lines, led by a blank separator. Shared by {@link formatDeclaration} (the
- * `component` command's full render) and `auro init`'s per-component grounding
- * sections, which wrap this same body under their own resolved-tag header and
- * prefix/subpath-aware install lines. Returns lines (not a joined string) so a
- * caller can splice them into a larger `lines` array.
+ * Renders the API sections of a declaration (Attributes, Properties & Methods,
+ * Slots, Events and, when present, CSS Parts and CSS Custom Properties) as a list
+ * of lines, led by a blank separator. {@link formatDeclaration}, the `component`
+ * command's full render, places it under the header and install lines. Returns
+ * lines, not a joined string, so a caller can splice them into a larger `lines`
+ * array.
  */
 export function apiBodyLines(decl: CemDeclaration): string[] {
   const lines: string[] = [];
