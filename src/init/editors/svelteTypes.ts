@@ -76,12 +76,12 @@ import type { CemAttribute, Manifest } from "#utils/cem.js";
 /**
  * The exact module-scoped `svelteHTML` augmentation the community tool emits
  * (prettier-formatted, so this matches the bytes it writes). Because the
- * generated file has top-level `import`/`export`, it is a *module* — a plain
+ * generated file has top-level `import`/`export`, it's a *module*: a plain
  * `declare namespace svelteHTML` inside it is module-scoped and never merges
  * into the global `svelteHTML` the Svelte language server actually reads, so
  * element completion silently does nothing. See {@link globalizeSvelteNamespace}.
  */
-const MODULE_SCOPED_SVELTE_NAMESPACE = `declare namespace svelteHTML {
+export const MODULE_SCOPED_SVELTE_NAMESPACE = `declare namespace svelteHTML {
   // eslint-disable-next-line @typescript-eslint/no-empty-interface
   interface IntrinsicElements extends CustomElements {}
 }`;
@@ -499,7 +499,7 @@ function withPropertyAliases(manifest: Manifest): Manifest {
 }
 
 /**
- * Render the Svelte `.d.ts` for the resolved component set. Returns the
+ * Renders the Svelte `.d.ts` for the resolved component set. Returns the
  * artifact's project-root-relative path plus its contents; writing is the
  * caller's job.
  */
@@ -507,13 +507,37 @@ export function buildSvelteTypes(
   components: readonly ResolvedComponent[],
   resolvedTags: ReadonlyMap<string, string>,
 ): EditorArtifact {
-  const manifest = withPropertyAliases(
-    withNormalizedTypeNames(buildManifest(components, resolvedTags)),
-  );
-  const markerByClass = markerLabelsByClass(components, resolvedTags);
+  return {
+    filename: SVELTE_TYPES_PATH,
+    contents: ensureTrailingNewline(
+      globalizeSvelteNamespace(
+        renderSvelteElementTypes(
+          withNormalizedTypeNames(buildManifest(components, resolvedTags)),
+          markerLabelsByClass(components, resolvedTags),
+        ),
+      ),
+    ),
+  };
+}
 
+/**
+ * Generates the Svelte element types for `manifest` and applies the fixes
+ * `auro init` makes to the generator's output: native DOM handlers in Svelte 4
+ * and 5 syntax, the ARIA, `data-*`, `role`, and `tabindex` globals, the
+ * collision rules, and `null` on every prop. `markerByClass` maps a class name
+ * to the label shown in front of its members' docs.
+ *
+ * The result still ends in the tool's module-scoped `declare namespace
+ * svelteHTML` block ({@link MODULE_SCOPED_SVELTE_NAMESPACE}), which has no effect in a
+ * module file. `auro init` wraps it in `declare global`; `auro build` replaces
+ * it with its own.
+ */
+export function renderSvelteElementTypes(
+  manifest: Manifest,
+  markerByClass: ReadonlyMap<string, string>,
+): string {
   const contents = withTempDir((outdir) => {
-    generateSvelteTypes(manifest, {
+    generateSvelteTypes(withPropertyAliases(manifest), {
       outdir,
       fileName: SVELTE_TYPES_FILENAME,
       hideLogs: true,
@@ -528,28 +552,18 @@ export function buildSvelteTypes(
     return readFileSync(join(outdir, SVELTE_TYPES_FILENAME), "utf-8");
   });
 
-  return {
-    filename: SVELTE_TYPES_PATH,
-    contents: ensureTrailingNewline(
-      globalizeSvelteNamespace(
-        // After the collision override: it extends the element mapping that
-        // override writes.
-        adaptSvelteBaseProps(
-          overrideCollidingBaseMembers(
-            injectGlobalAttributes(
-              addSvelte5EventHandlers(
-                labelComponentMembers(
-                  normalizeEventTypes(contents),
-                  markerByClass,
-                ),
-              ),
-              // Svelte's BaseProps lacks the lowercase `role` / `tabindex` HTML
-              // globals too, so add them alongside the ARIA set.
-              { svelteGlobals: true },
-            ),
-          ),
+  // After the collision override: it extends the element mapping that
+  // override writes.
+  return adaptSvelteBaseProps(
+    overrideCollidingBaseMembers(
+      injectGlobalAttributes(
+        addSvelte5EventHandlers(
+          labelComponentMembers(normalizeEventTypes(contents), markerByClass),
         ),
+        // Svelte's BaseProps lacks the lowercase `role` / `tabindex` HTML
+        // globals too, so add them alongside the ARIA set.
+        { svelteGlobals: true },
       ),
     ),
-  };
+  );
 }

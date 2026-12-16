@@ -2,7 +2,13 @@ import { generateJsxTypes } from "@wc-toolkit/jsx-types";
 import {
   adaptJsxBaseProps,
   dropUnexportedImports,
+  injectGlobalAttributes,
 } from "#init/editors/manifest.js";
+import {
+  MODULE_SCOPED_SVELTE_NAMESPACE,
+  renderSvelteElementTypes,
+} from "#init/editors/svelteTypes.js";
+import type { Manifest } from "#utils/cem.js";
 
 /**
  * A type in the Custom Elements Manifest, such as a field's or an event's type.
@@ -171,17 +177,83 @@ export function stripTypeReferences(manifest: CemManifest): CemManifest {
 }
 
 /**
- * Puts the `CustomElements` map into Svelte's global `svelteHTML` namespace so
+ * The namespace that holds the Svelte element types. The Svelte generator
+ * declares its own `BaseProps`, `BaseEvents`, `<Name>Props`, and
+ * `CustomElements`, which would clash with the JSX types of the same names in
+ * this file, so they live in a namespace. `dist/index.d.ts` re-exports it, so an
+ * app can reach the map as `SvelteElements.CustomElements`.
+ */
+const SVELTE_NAMESPACE = "SvelteElements";
+
+/**
+ * Puts the Svelte element map into Svelte's global `svelteHTML` namespace so
  * Svelte templates type-check Auro elements. The file imports the component
  * classes, which makes it a module, so the augmentation needs `declare global`.
  */
 const SVELTE_AUGMENTATION = `
 declare global {
   namespace svelteHTML {
-    interface IntrinsicElements extends CustomElements {}
+    interface IntrinsicElements extends ${SVELTE_NAMESPACE}.CustomElements {}
   }
 }
 `;
+
+/**
+ * Builds the Svelte element types with the same generator and corrections as
+ * `auro init --svelte`: native event handlers in Svelte 4 (`on:click`) and
+ * Svelte 5 (`onclick`) syntax, the ARIA, `data-*`, `role`, and lowercase
+ * `tabindex` globals, and each component's own attributes and events. Returns
+ * them as a namespace ({@link SVELTE_NAMESPACE}) without the tool's
+ * `svelteHTML` block, which {@link SVELTE_AUGMENTATION} replaces.
+ *
+ * The JSX map doesn't fit Svelte: it spells handlers and globals the React way,
+ * such as `onClick` and `tabIndex`, not the forms Svelte markup uses, such as
+ * `on:click`, `onclick`, and `tabindex`.
+ */
+function buildSvelteNamespace(manifest: CemManifest): string {
+  const classNames = (manifest.modules ?? []).flatMap((mod) =>
+    (mod.declarations ?? [])
+      .filter((declaration) => declaration.customElement)
+      .map((declaration) => declaration.name),
+  );
+  const contents = renderSvelteElementTypes(
+    // `CemManifest` lists only the parts the build reads; the manifest is the
+    // full one read from disk.
+    manifest as unknown as Manifest,
+    // Every element keeps its default tag, so each member's label is its class
+    // name, as `auro init` labels an element that keeps its default tag.
+    new Map(classNames.map((name) => [name, name])),
+  );
+  if (!contents.includes(MODULE_SCOPED_SVELTE_NAMESPACE)) {
+    throw new Error(
+      "custom-element-svelte-integration no longer emits the expected " +
+        "`declare namespace svelteHTML` block; frameworkTypes.ts must be " +
+        "updated to match the new output.",
+    );
+  }
+  const body = contents
+    .replace(MODULE_SCOPED_SVELTE_NAMESPACE, "")
+    .trim()
+    .split("\n")
+    .map((line) => (line === "" ? line : `  ${line}`))
+    .join("\n");
+  return `/**\n * The element types for Svelte templates.\n */\nexport declare namespace ${SVELTE_NAMESPACE} {\n${body}\n}\n`;
+}
+
+/** The start of the first block that adds the tags to a framework's element map. */
+const FIRST_TAG_DECLARATION = /^declare (?:module|global)\b/m;
+
+/**
+ * Inserts `block` just before the first `declare module` or `declare global`
+ * block, so it stays with the types when {@link splitTagDeclarations} splits
+ * the file. Appends it when there is no such block.
+ */
+function insertBeforeTagDeclarations(contents: string, block: string): string {
+  const start = contents.search(FIRST_TAG_DECLARATION);
+  return start === -1
+    ? `${contents}\n${block}`
+    : `${contents.slice(0, start)}${block}\n${contents.slice(start)}`;
+}
 
 /**
  * The names each module's declaration file declares, keyed by the import path the
@@ -203,7 +275,8 @@ function declaredNamesByTypePath(
 /**
  * Builds the contents of `dist/custom-element-jsx.d.ts`: the JSX, Solid, and
  * Svelte element types for the package's custom elements. Returns `undefined`
- * when the package defines none.
+ * when the package defines none, and leaves out the Svelte types when no
+ * element has a tag name.
  */
 export function buildFrameworkTypes(manifest: CemManifest): string | undefined {
   const published = stripTypeReferences(publishedModules(manifest));
@@ -227,6 +300,11 @@ export function buildFrameworkTypes(manifest: CemManifest): string | undefined {
       // same.
       useCemTypes: true,
       excludeCssCustomProperties: true,
+      // Add the native DOM handlers (`onClick`, `onKeyDown`, …) to every
+      // element. A manifest lists only a component's own events, so without
+      // them Preact, Solid, and the global JSX reject `onClick`. `auro init`
+      // does the same.
+      includeDefaultDOMEvents: true,
     },
   );
 
@@ -237,11 +315,28 @@ export function buildFrameworkTypes(manifest: CemManifest): string | undefined {
   // from the component's module, which declares only the element classes. Drop the
   // names a module does not declare, as `auro init --jsx` does, so a built-in
   // resolves to the global type and a class the module does declare stays imported.
-  // Then correct the tool's mistyped globals (`ref`, `style`, `popover*`), add the
-  // ones it omits, and let globals win name collisions, as `auro init --jsx` does.
-  return `${adaptJsxBaseProps(
-    dropUnexportedImports(jsxTypes, declaredNamesByTypePath(published)),
-  )}${SVELTE_AUGMENTATION}`;
+  // Then add the ARIA and `data-*` globals the tool omits (it already emits `role`
+  // and `tabIndex`), correct its mistyped globals (`ref`, `style`, `popover*`), add
+  // the others it omits, and let globals win name collisions, as `auro init --jsx`
+  // does.
+  const jsx = adaptJsxBaseProps(
+    injectGlobalAttributes(
+      dropUnexportedImports(jsxTypes, declaredNamesByTypePath(published)),
+      { svelteGlobals: false },
+    ),
+  );
+  // The Svelte generator only maps elements with a tag name, and its output
+  // has no element map to correct without one, so a package with no tags gets
+  // no Svelte types.
+  const hasTags = (published.modules ?? []).some((mod) =>
+    (mod.declarations ?? []).some(
+      (declaration) => declaration.customElement && declaration.tagName,
+    ),
+  );
+  if (!hasTags) {
+    return jsx;
+  }
+  return `${insertBeforeTagDeclarations(jsx, buildSvelteNamespace(published))}${SVELTE_AUGMENTATION}`;
 }
 
 /** The framework types split into the types and the declarations that add the tags. */
@@ -260,12 +355,9 @@ export interface SplitFrameworkTypes {
   referencedTypes: string[];
 }
 
-/** The start of the first block that adds the tags to a framework's element map. */
-const FIRST_TAG_DECLARATION = /^declare (?:module|global)\b/m;
-
-/** A type, interface, or class declared at the top level of the types. */
+/** A type, interface, class, or namespace declared at the top level of the types. */
 const TOP_LEVEL_TYPE =
-  /^(?:export\s+)?(?:declare\s+)?(?:type|interface|class)\s+([A-Za-z_$][\w$]*)/gm;
+  /^(?:export\s+)?(?:declare\s+)?(?:type|interface|class|namespace)\s+([A-Za-z_$][\w$]*)/gm;
 
 /**
  * Splits the output of {@link buildFrameworkTypes} at its first `declare module`
