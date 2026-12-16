@@ -164,6 +164,52 @@ test("when every installed package predates CEMs, explains why and writes no fil
   assert.equal(stdout(), "", "stdout stays clean");
 });
 
+test("points a pre-CEM legacy form package at auro-formkit instead of an update", async (t) => {
+  const cwd = await tempCwd(t);
+  await writeFile(
+    path.join(cwd, "package.json"),
+    JSON.stringify({
+      name: "app",
+      dependencies: { "@aurodesignsystem/auro-input": "^3.0.0" },
+    }),
+  );
+  await installLocalPackage(
+    cwd,
+    "@aurodesignsystem/auro-input",
+    "3.2.0",
+    null,
+    { omitManifest: true },
+  );
+  t.mock.method(process, "cwd", () => cwd);
+  t.mock.method(process, "exit", () => {
+    throw new Error("should not exit when nothing can be grounded");
+  });
+  const stdout = captureWrite(t, process.stdout);
+  const stderr = captureWrite(t, process.stderr);
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("init must not hit the network");
+  });
+
+  await runInit({ offline: true });
+
+  const err = stderr();
+  assert.match(
+    err,
+    /auro-input@3\.2\.0 can't be grounded; it now lives in\s+@aurodesignsystem\/auro-formkit/u,
+  );
+  assert.doesNotMatch(
+    err,
+    /auro-input@3\.2\.0 can't be grounded until it's updated/u,
+    "no release of a legacy standalone ships a manifest",
+  );
+  assert.match(
+    err,
+    /legacy standalone package\(s\) can be migrated to @aurodesignsystem\/auro-formkit/u,
+    "the formkit migration is still offered when nothing else can be grounded",
+  );
+  assert.equal(stdout(), "", "stdout stays clean");
+});
+
 test("grounds CEM packages and warns about pre-CEM ones alongside them", async (t) => {
   const cwd = await tempCwd(t);
   await installRealPackage(cwd, "auro-button");
