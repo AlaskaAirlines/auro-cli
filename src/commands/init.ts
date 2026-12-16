@@ -77,6 +77,10 @@ import {
 } from "#init/registry.js";
 import { applyReset, planReset, type ResetPlan } from "#init/reset.js";
 import { type ResolvedComponent, resolveInstalled } from "#init/resolver.js";
+import {
+  FORMKIT_PACKAGE,
+  isLegacyFormkitPackage,
+} from "#static/formkitMigration.js";
 import { renderWarningBanner } from "#utils/banner.js";
 import type { InstalledWithoutManifest } from "#utils/detectInstalled.js";
 import { checkOutdated, renderOutdatedBanner } from "#utils/outdated.js";
@@ -531,8 +535,9 @@ function joinList(items: string[]): string {
  * Warn (yellow banner, stderr) about Auro packages installed at a version that
  * ships no `custom-elements.json` — typically a release predating CEM publishing.
  * They are never grounded, so without this they would be silently skipped.
- * Offline: the installed versions come from the local detection pass. No-op when
- * there are none.
+ * Legacy standalone form packages never got a release with one; they're told to
+ * move to auro-formkit instead. Offline: the installed versions come from the
+ * local detection pass. No-op when there are none.
  */
 function reportWithoutManifest(packages: InstalledWithoutManifest[]): void {
   if (packages.length === 0) {
@@ -541,10 +546,12 @@ function reportWithoutManifest(packages: InstalledWithoutManifest[]): void {
   console.error(
     renderWarningBanner(
       `⚠  ${packages.length} installed Auro package(s) ship no custom-elements.json and can't be grounded`,
-      packages.map(
-        ({ pkg, version }) =>
-          `${version ? `${pkg}@${version}` : pkg} can't be grounded until it's updated to a release that ships a custom-elements.json.`,
-      ),
+      packages.map(({ pkg, version }) => {
+        const name = version ? `${pkg}@${version}` : pkg;
+        return isLegacyFormkitPackage(pkg)
+          ? `${name} can't be grounded; it now lives in ${FORMKIT_PACKAGE}, so migrate to that instead.`
+          : `${name} can't be grounded until it's updated to a release that ships a custom-elements.json.`;
+      }),
       "yellow",
     ),
   );
@@ -577,10 +584,15 @@ export async function runInit(options: InitOptions): Promise<void> {
   if (components.length === 0) {
     spinner.warn(
       withoutManifest.length > 0
-        ? "No installed Auro components can be grounded; nothing to ground. Update the packages listed below and re-run `auro init`."
+        ? "No installed Auro components can be grounded; nothing to ground. Update or migrate the packages listed below and re-run `auro init`."
         : "No installed Auro components found; nothing to ground. Install an Auro component package and re-run `auro init`.",
     );
     reportWithoutManifest(withoutManifest);
+    // Legacy standalone form packages have no release to update to; moving to
+    // formkit is their fix, so offer it here too.
+    if (withoutManifest.some(({ pkg }) => isLegacyFormkitPackage(pkg))) {
+      await offerFormkitMigration(cwd, options);
+    }
     return;
   }
   spinner.succeed(
