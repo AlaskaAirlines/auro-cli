@@ -32,6 +32,11 @@ export interface RunOptions {
   stepThreshold?: number;
   /** Only these packages. */
   only?: string[];
+  /**
+   * Pretend these versions are installed. The evaluation uses this to score
+   * single hops (2.2.0 → 3.0.0) against apps that install 2.1.0.
+   */
+  installed?: Record<string, string>;
 }
 
 export async function runUpdatePlan(
@@ -45,6 +50,7 @@ export async function runUpdatePlan(
     if (options.only && !options.only.includes(pkg.name)) {
       continue;
     }
+    pkg.installed = options.installed?.[pkg.name] ?? pkg.installed;
     if (!pkg.installed) {
       skipped.push({
         name: pkg.name,
