@@ -272,6 +272,41 @@ type BaseEvents = {
   "oncut"?: (e: ClipboardEvent) => void;
   "on:paste"?: (e: ClipboardEvent) => void;
   "onpaste"?: (e: ClipboardEvent) => void;
+  // Pointer events
+  "on:pointerdown"?: (e: PointerEvent) => void;
+  "onpointerdown"?: (e: PointerEvent) => void;
+  "on:pointerup"?: (e: PointerEvent) => void;
+  "onpointerup"?: (e: PointerEvent) => void;
+  "on:pointermove"?: (e: PointerEvent) => void;
+  "onpointermove"?: (e: PointerEvent) => void;
+  "on:pointerenter"?: (e: PointerEvent) => void;
+  "onpointerenter"?: (e: PointerEvent) => void;
+  "on:pointerleave"?: (e: PointerEvent) => void;
+  "onpointerleave"?: (e: PointerEvent) => void;
+  "on:pointerover"?: (e: PointerEvent) => void;
+  "onpointerover"?: (e: PointerEvent) => void;
+  "on:pointerout"?: (e: PointerEvent) => void;
+  "onpointerout"?: (e: PointerEvent) => void;
+  "on:pointercancel"?: (e: PointerEvent) => void;
+  "onpointercancel"?: (e: PointerEvent) => void;
+  "on:gotpointercapture"?: (e: PointerEvent) => void;
+  "ongotpointercapture"?: (e: PointerEvent) => void;
+  "on:lostpointercapture"?: (e: PointerEvent) => void;
+  "onlostpointercapture"?: (e: PointerEvent) => void;
+  // Bubbling focus events
+  "on:focusin"?: (e: FocusEvent) => void;
+  "onfocusin"?: (e: FocusEvent) => void;
+  "on:focusout"?: (e: FocusEvent) => void;
+  "onfocusout"?: (e: FocusEvent) => void;
+  // Touch events
+  "on:touchstart"?: (e: TouchEvent) => void;
+  "ontouchstart"?: (e: TouchEvent) => void;
+  "on:touchend"?: (e: TouchEvent) => void;
+  "ontouchend"?: (e: TouchEvent) => void;
+  "on:touchmove"?: (e: TouchEvent) => void;
+  "ontouchmove"?: (e: TouchEvent) => void;
+  "on:touchcancel"?: (e: TouchEvent) => void;
+  "ontouchcancel"?: (e: TouchEvent) => void;
 };
 
 type AuroButtonProps = {
