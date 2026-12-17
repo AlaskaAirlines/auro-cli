@@ -68,11 +68,19 @@ type HandlersOf<D> = 0 extends 1 & D ? never : Exclude<Extract<keyof D, `on${str
 type UnfiredCaptures<D> = { [K in UnfiredHandlers as `${K}Capture`]?: K extends keyof D ? D[K] : D extends { onLoad?: infer H } ? H : never };
 
 /**
- * Every handler in `HandlersOf<D>`, with `D`'s own type, the `UnfiredCaptures<D>`
- * `D` does not declare, and the `BaseEvents` handlers `D` does not declare; just
- * `BaseEvents` when `D` is `any`.
+ * `BaseEvents` handlers React never calls on a custom element. React adds a
+ * listener for an `on*` prop it doesn't know under the name as written
+ * (`DblClick`, `FocusIn`), which never fires. React spells double-click
+ * `onDoubleClick`, and has no `focusin` or `focusout` handler.
  */
-type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D | UnfiredHandlers>;
+type NonReactHandlers = "onDblClick" | "onFocusIn" | "onFocusOut";
+
+/**
+ * Every handler in `HandlersOf<D>`, with `D`'s own type, the `UnfiredCaptures<D>`
+ * `D` does not declare, and the `BaseEvents` handlers `D` does not declare,
+ * except `NonReactHandlers`; just `BaseEvents` when `D` is `any`.
+ */
+type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D | UnfiredHandlers | NonReactHandlers>;
 
 /**
  * The element map with `D`'s handlers. A component's own event props
@@ -298,8 +306,8 @@ type BaseEvents = {
   onClick?: (event: MouseEvent) => void;
   /** Fired when the context menu is triggered, often by right-clicking. */
   onContextMenu?: (event: MouseEvent) => void;
-  /** Fired when the element is double-clicked. */
-  onDoubleClick?: (event: MouseEvent) => void;
+  /** Fired when the element is double-clicked (the `dblclick` event). */
+  onDblClick?: (event: MouseEvent) => void;
   /** Fired repeatedly as the draggable element is being dragged. */
   onDrag?: (event: DragEvent) => void;
   /** Fired when the dragging of a draggable element is finished. */
@@ -337,8 +345,6 @@ type BaseEvents = {
   onKeyDown?: (event: KeyboardEvent) => void;
   /** Fired when a key is released.. */
   onKeyUp?: (event: KeyboardEvent) => void;
-  /** Fired when a key is pressed down. */
-  onKeyPressed?: (event: KeyboardEvent) => void;
 
   // Focus Events
 
@@ -399,6 +405,41 @@ type BaseEvents = {
   onPaste?: (event: ClipboardEvent) => void;
 
 
+
+  // Pointer, focusin/focusout, and touch events
+
+  /** Fired when a pointer becomes active, such as a mouse button press, a pen contact, or a touch. */
+  onPointerDown?: (event: PointerEvent) => void;
+  /** Fired when a pointer is no longer active. */
+  onPointerUp?: (event: PointerEvent) => void;
+  /** Fired when a pointer changes position. */
+  onPointerMove?: (event: PointerEvent) => void;
+  /** Fired when a pointer moves into the element. */
+  onPointerEnter?: (event: PointerEvent) => void;
+  /** Fired when a pointer moves out of the element. */
+  onPointerLeave?: (event: PointerEvent) => void;
+  /** Fired when a pointer moves into the element or one of its descendants. */
+  onPointerOver?: (event: PointerEvent) => void;
+  /** Fired when a pointer moves out of the element or one of its descendants. */
+  onPointerOut?: (event: PointerEvent) => void;
+  /** Fired when the browser cancels a pointer, such as when a touch turns into a scroll. */
+  onPointerCancel?: (event: PointerEvent) => void;
+  /** Fired when the element captures a pointer. */
+  onGotPointerCapture?: (event: PointerEvent) => void;
+  /** Fired when the element releases a captured pointer. */
+  onLostPointerCapture?: (event: PointerEvent) => void;
+  /** Fired when the element or one of its descendants is about to receive focus. Unlike `focus`, it bubbles. */
+  onFocusIn?: (event: FocusEvent) => void;
+  /** Fired when the element or one of its descendants is about to lose focus. Unlike `blur`, it bubbles. */
+  onFocusOut?: (event: FocusEvent) => void;
+  /** Fired when a touch point is placed on the element. */
+  onTouchStart?: (event: TouchEvent) => void;
+  /** Fired when a touch point is removed. */
+  onTouchEnd?: (event: TouchEvent) => void;
+  /** Fired when a touch point moves. */
+  onTouchMove?: (event: TouchEvent) => void;
+  /** Fired when the browser cancels a touch point. */
+  onTouchCancel?: (event: TouchEvent) => void;
 };
 
 

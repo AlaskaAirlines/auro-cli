@@ -20,8 +20,8 @@
  * (`on:click`, `on:focus`, …) would otherwise be absent from every element type.
  * Unlike the JSX tool there is no `includeDefaultDOMEvents` flag here — its only
  * lever is `globalEvents`, a string spliced verbatim into the shared
- * `type BaseEvents = { … }`. We pass {@link NATIVE_DOM_EVENTS} (the same 38-event
- * set the JSX tool injects, in Svelte-4 `on:` directive form, lib.dom types only)
+ * `type BaseEvents = { … }`. We pass {@link NATIVE_DOM_EVENTS} (the same 54-event
+ * set the JSX types use, in Svelte-4 `on:` directive form, lib.dom types only)
  * so those handlers type-check on every element.
  *
  * The tool's `BaseProps` omits `role`, `tabindex`, `aria-*`, and `data-*` (it spells
@@ -76,12 +76,12 @@ import type { CemAttribute, Manifest } from "#utils/cem.js";
 /**
  * The exact module-scoped `svelteHTML` augmentation the community tool emits
  * (prettier-formatted, so this matches the bytes it writes). Because the
- * generated file has top-level `import`/`export`, it is a *module* — a plain
+ * generated file has top-level `import`/`export`, it's a *module*: a plain
  * `declare namespace svelteHTML` inside it is module-scoped and never merges
  * into the global `svelteHTML` the Svelte language server actually reads, so
  * element completion silently does nothing. See {@link globalizeSvelteNamespace}.
  */
-const MODULE_SCOPED_SVELTE_NAMESPACE = `declare namespace svelteHTML {
+export const MODULE_SCOPED_SVELTE_NAMESPACE = `declare namespace svelteHTML {
   // eslint-disable-next-line @typescript-eslint/no-empty-interface
   interface IntrinsicElements extends CustomElements {}
 }`;
@@ -98,8 +98,9 @@ const GLOBAL_SVELTE_NAMESPACE = `declare global {
  * Native DOM event handlers to fold into the shared `BaseEvents` type via the
  * tool's `globalEvents` option (spliced verbatim inside `type BaseEvents = {…}`).
  * Mirrors the 38 events `@wc-toolkit/jsx-types` injects with
- * `includeDefaultDOMEvents`, translated to real DOM event names in Svelte-4
- * `"on:<name>"` directive form; {@link addSvelte5EventHandlers} then derives the
+ * `includeDefaultDOMEvents`, plus the pointer, focusin/focusout, and touch events
+ * that list lacks (the JSX side adds the same 16 through `JSX_MISSING_EVENTS`),
+ * translated to real DOM event names in Svelte-4 `"on:<name>"` directive form; {@link addSvelte5EventHandlers} then derives the
  * Svelte-5 `"on<name>"` property sibling for each. All handler types are lib.dom
  * globals, so the artifact stays self-contained (no `svelte/elements` import).
  *
@@ -154,6 +155,25 @@ const NATIVE_DOM_EVENTS = `
   "on:copy"?: (e: ClipboardEvent) => void;
   "on:cut"?: (e: ClipboardEvent) => void;
   "on:paste"?: (e: ClipboardEvent) => void;
+  // Pointer events
+  "on:pointerdown"?: (e: PointerEvent) => void;
+  "on:pointerup"?: (e: PointerEvent) => void;
+  "on:pointermove"?: (e: PointerEvent) => void;
+  "on:pointerenter"?: (e: PointerEvent) => void;
+  "on:pointerleave"?: (e: PointerEvent) => void;
+  "on:pointerover"?: (e: PointerEvent) => void;
+  "on:pointerout"?: (e: PointerEvent) => void;
+  "on:pointercancel"?: (e: PointerEvent) => void;
+  "on:gotpointercapture"?: (e: PointerEvent) => void;
+  "on:lostpointercapture"?: (e: PointerEvent) => void;
+  // Bubbling focus events
+  "on:focusin"?: (e: FocusEvent) => void;
+  "on:focusout"?: (e: FocusEvent) => void;
+  // Touch events
+  "on:touchstart"?: (e: TouchEvent) => void;
+  "on:touchend"?: (e: TouchEvent) => void;
+  "on:touchmove"?: (e: TouchEvent) => void;
+  "on:touchcancel"?: (e: TouchEvent) => void;
 `;
 
 /**
@@ -190,7 +210,7 @@ function addSvelte5EventHandlers(contents: string): string {
  *
  * Every element is mapped as `Partial<<Name>Props & BaseProps & BaseEvents>`.
  * `BaseProps` carries the inherited global HTML attributes (`tabindex`, `id`,
- * `role`, …) and {@link NATIVE_DOM_EVENTS} folds 38 native handlers into
+ * `role`, …) and {@link NATIVE_DOM_EVENTS} folds 54 native handlers into
  * `BaseEvents`. A TypeScript intersection of object types intersects SAME-NAMED
  * members, so any name a component redeclares collides with the base copy — and a
  * bare intersection breaks a legitimate value two different ways:
@@ -499,7 +519,7 @@ function withPropertyAliases(manifest: Manifest): Manifest {
 }
 
 /**
- * Render the Svelte `.d.ts` for the resolved component set. Returns the
+ * Renders the Svelte `.d.ts` for the resolved component set. Returns the
  * artifact's project-root-relative path plus its contents; writing is the
  * caller's job.
  */
@@ -507,13 +527,37 @@ export function buildSvelteTypes(
   components: readonly ResolvedComponent[],
   resolvedTags: ReadonlyMap<string, string>,
 ): EditorArtifact {
-  const manifest = withPropertyAliases(
-    withNormalizedTypeNames(buildManifest(components, resolvedTags)),
-  );
-  const markerByClass = markerLabelsByClass(components, resolvedTags);
+  return {
+    filename: SVELTE_TYPES_PATH,
+    contents: ensureTrailingNewline(
+      globalizeSvelteNamespace(
+        renderSvelteElementTypes(
+          withNormalizedTypeNames(buildManifest(components, resolvedTags)),
+          markerLabelsByClass(components, resolvedTags),
+        ),
+      ),
+    ),
+  };
+}
 
+/**
+ * Generates the Svelte element types for `manifest` and applies the fixes
+ * `auro init` makes to the generator's output: native DOM handlers in Svelte 4
+ * and 5 syntax, the ARIA, `data-*`, `role`, and `tabindex` globals, the
+ * collision rules, and `null` on every prop. `markerByClass` maps a class name
+ * to the label shown in front of its members' docs.
+ *
+ * The result still ends in the tool's module-scoped `declare namespace
+ * svelteHTML` block ({@link MODULE_SCOPED_SVELTE_NAMESPACE}), which has no effect in a
+ * module file. `auro init` wraps it in `declare global`; `auro build` replaces
+ * it with its own.
+ */
+export function renderSvelteElementTypes(
+  manifest: Manifest,
+  markerByClass: ReadonlyMap<string, string>,
+): string {
   const contents = withTempDir((outdir) => {
-    generateSvelteTypes(manifest, {
+    generateSvelteTypes(withPropertyAliases(manifest), {
       outdir,
       fileName: SVELTE_TYPES_FILENAME,
       hideLogs: true,
@@ -528,28 +572,18 @@ export function buildSvelteTypes(
     return readFileSync(join(outdir, SVELTE_TYPES_FILENAME), "utf-8");
   });
 
-  return {
-    filename: SVELTE_TYPES_PATH,
-    contents: ensureTrailingNewline(
-      globalizeSvelteNamespace(
-        // After the collision override: it extends the element mapping that
-        // override writes.
-        adaptSvelteBaseProps(
-          overrideCollidingBaseMembers(
-            injectGlobalAttributes(
-              addSvelte5EventHandlers(
-                labelComponentMembers(
-                  normalizeEventTypes(contents),
-                  markerByClass,
-                ),
-              ),
-              // Svelte's BaseProps lacks the lowercase `role` / `tabindex` HTML
-              // globals too, so add them alongside the ARIA set.
-              { svelteGlobals: true },
-            ),
-          ),
+  // After the collision override: it extends the element mapping that
+  // override writes.
+  return adaptSvelteBaseProps(
+    overrideCollidingBaseMembers(
+      injectGlobalAttributes(
+        addSvelte5EventHandlers(
+          labelComponentMembers(normalizeEventTypes(contents), markerByClass),
         ),
+        // Svelte's BaseProps lacks the lowercase `role` / `tabindex` HTML
+        // globals too, so add them alongside the ARIA set.
+        { svelteGlobals: true },
       ),
     ),
-  };
+  );
 }

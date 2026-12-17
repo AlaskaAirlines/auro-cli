@@ -105,6 +105,8 @@
     "plop": "^4.0.5",
     "react-types-18": "npm:@types/react@^18.3.32",
     "react-types-19": "npm:@types/react@^19.3.3",
+    "svelte": "^5.61.1",
+    "svelte-check": "^4.8.1",
     "tsc-alias": "^1.9.7"
   },
   "optionalDependencies": {

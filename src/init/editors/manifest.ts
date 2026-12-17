@@ -674,6 +674,140 @@ const JSX_BASE_PROP_FIXES: readonly { from: string; to: string }[] = [
 ];
 
 /**
+ * In-place corrections to the native handlers `includeDefaultDOMEvents` adds to
+ * the JSX tool's `BaseEvents`. Each `from` is the tool's exact emitted text;
+ * {@link adaptJsxBaseProps} throws if one is missing.
+ *
+ * - `onDoubleClick` → `onDblClick`. `onDoubleClick` is React's name, and React's
+ *   map takes React's own handler instead of this one. Preact and Solid, which
+ *   use `BaseEvents` directly, derive the event name from the prop: Preact
+ *   listens for `dblclick` only when the element has an `ondblclick` property,
+ *   and Solid lowercases the name. So `onDoubleClick` type-checked there but
+ *   never fired, and their working `onDblClick` was rejected.
+ *   {@link EVENTS_FROM_TYPE} keeps `onDblClick` out of React's map, where it
+ *   would never fire either.
+ * - `onKeyPressed` is removed. There's no `keypressed` DOM event, so it never
+ *   fired in any framework.
+ */
+const JSX_BASE_EVENT_FIXES: readonly { from: string; to: string }[] = [
+  {
+    from:
+      "  /** Fired when the element is double-clicked. */\n" +
+      "  onDoubleClick?: (event: MouseEvent) => void;\n",
+    to:
+      "  /** Fired when the element is double-clicked (the `dblclick` event). */\n" +
+      "  onDblClick?: (event: MouseEvent) => void;\n",
+  },
+  {
+    from:
+      "  /** Fired when a key is pressed down. */\n" +
+      "  onKeyPressed?: (event: KeyboardEvent) => void;\n",
+    to: "",
+  },
+];
+
+/**
+ * Native handlers the JSX tool's `BaseEvents` omits, added after its own list
+ * by {@link addMissingEvents}: the pointer events, `focusin` and `focusout`, and
+ * the touch events. Without them, Preact and Solid, which use `BaseEvents`
+ * directly, rejected `onPointerDown`, `onFocusIn` and `onTouchStart`, though
+ * each fires on a custom element:
+ *
+ * - Solid 1.x lowercases the name after `on` (`onPointerDown` → `pointerdown`).
+ * - Preact 11 lowercases any name that starts with a capital letter.
+ * - Preact 10 lowercases only when the element has the `on<name>` property, or
+ *   for `onFocusIn` and `onFocusOut`, which it special-cases. Every element has
+ *   the pointer properties, and `ontouchstart` exists exactly when the browser
+ *   fires touch events, so each handler here fires whenever its event can.
+ *
+ * React's types declare the pointer and touch handlers, so React's map keeps
+ * React's own. They declare no `onFocusIn` or `onFocusOut`, which React would
+ * never call, so {@link EVENTS_FROM_TYPE} keeps those out of React's map.
+ */
+const JSX_MISSING_EVENTS: readonly GlobalMember[] = [
+  ...(
+    [
+      [
+        "onPointerDown",
+        "a pointer becomes active, such as a mouse button press, a pen contact, or a touch",
+      ],
+      ["onPointerUp", "a pointer is no longer active"],
+      ["onPointerMove", "a pointer changes position"],
+      ["onPointerEnter", "a pointer moves into the element"],
+      ["onPointerLeave", "a pointer moves out of the element"],
+      [
+        "onPointerOver",
+        "a pointer moves into the element or one of its descendants",
+      ],
+      [
+        "onPointerOut",
+        "a pointer moves out of the element or one of its descendants",
+      ],
+      [
+        "onPointerCancel",
+        "the browser cancels a pointer, such as when a touch turns into a scroll",
+      ],
+      ["onGotPointerCapture", "the element captures a pointer"],
+      ["onLostPointerCapture", "the element releases a captured pointer"],
+    ] as const
+  ).map(([name, when]) => ({
+    name,
+    doc: `Fired when ${when}.`,
+    type: "(event: PointerEvent) => void",
+  })),
+  {
+    name: "onFocusIn",
+    doc: "Fired when the element or one of its descendants is about to receive focus. Unlike `focus`, it bubbles.",
+    type: "(event: FocusEvent) => void",
+  },
+  {
+    name: "onFocusOut",
+    doc: "Fired when the element or one of its descendants is about to lose focus. Unlike `blur`, it bubbles.",
+    type: "(event: FocusEvent) => void",
+  },
+  ...(
+    [
+      ["onTouchStart", "a touch point is placed on the element"],
+      ["onTouchEnd", "a touch point is removed"],
+      ["onTouchMove", "a touch point moves"],
+      ["onTouchCancel", "the browser cancels a touch point"],
+    ] as const
+  ).map(([name, when]) => ({
+    name,
+    doc: `Fired when ${when}.`,
+    type: "(event: TouchEvent) => void",
+  })),
+];
+
+/** Matches the opening of the JSX tool's `BaseEvents` block. */
+const BASE_EVENTS_OPEN = /type BaseEvents = \{\n/;
+
+/**
+ * Adds the {@link JSX_MISSING_EVENTS} handlers to the end of the JSX tool's
+ * `BaseEvents` block, skipping any the block already declares, so an upstream
+ * release that adds one never produces a duplicate member. Throws when the block
+ * is missing.
+ */
+function addMissingEvents(contents: string): string {
+  const open = BASE_EVENTS_OPEN.exec(contents);
+  const close = open ? contents.indexOf("\n};", open.index) : -1;
+  if (!open || close === -1) {
+    throw baseDrift("JSX", "a recognizable `type BaseEvents = { … }` block");
+  }
+  const block = contents.slice(open.index, close + 1);
+  const additions = JSX_MISSING_EVENTS.filter(
+    ({ name }) => !block.includes(`\n  ${name}?:`),
+  )
+    .map(({ name, doc, type }) => `  /** ${doc} */\n  ${name}?: ${type};\n`)
+    .join("");
+  if (additions === "") {
+    return contents;
+  }
+  const additionsBlock = `\n  // Pointer, focusin/focusout, and touch events\n\n${additions}`;
+  return `${contents.slice(0, close + 1)}${additionsBlock.replace(/\n$/, "")}${contents.slice(close)}`;
+}
+
+/**
  * HTML global attributes (and React-only special props) the JSX tool's
  * `BaseProps` omits, so `<auro-button inert />` or `<auro-button autoFocus />`
  * is flagged as an unknown prop. Where React's camelCase spelling differs from
@@ -827,10 +961,14 @@ type Loose<T> = { [K in keyof T]?: T[K] | null | undefined };
  *   React 18's.
  * - `HandlersOf<D>`: every `on*` handler `D` declares, except those.
  * - `UnfiredCaptures<D>`: the `Capture` forms of `UnfiredHandlers`, which do run.
+ * - `NonReactHandlers`: the `BaseEvents` handlers React never calls: `onDblClick`
+ *   (see {@link JSX_BASE_EVENT_FIXES}), `onFocusIn` and `onFocusOut` (see
+ *   {@link JSX_MISSING_EVENTS}).
  * - `EventsFrom<D>`: those handlers with `D`'s own types (`onClick` becomes
  *   `MouseEventHandler`, and so on), plus the native `BaseEvents` handlers `D`
- *   does not declare. Every handler `D` declares is kept, not only those in the
- *   tool's `BaseEvents` list, which lacks some (`onPointerDown`).
+ *   does not declare, except `NonReactHandlers`. Every handler `D` declares is
+ *   kept, not only those in the tool's `BaseEvents` list, which lacks some
+ *   (`onPointerDown`).
  * - `CustomElementsFrom<D>`: the element map with those events.
  *
  * React listens for most events once, at the root, and calls every matching
@@ -891,11 +1029,19 @@ type HandlersOf<D> = 0 extends 1 & D ? never : Exclude<Extract<keyof D, \`on\${s
 type UnfiredCaptures<D> = { [K in UnfiredHandlers as \`\${K}Capture\`]?: K extends keyof D ? D[K] : D extends { onLoad?: infer H } ? H : never };
 
 /**
- * Every handler in \`HandlersOf<D>\`, with \`D\`'s own type, the \`UnfiredCaptures<D>\`
- * \`D\` does not declare, and the \`BaseEvents\` handlers \`D\` does not declare; just
- * \`BaseEvents\` when \`D\` is \`any\`.
+ * \`BaseEvents\` handlers React never calls on a custom element. React adds a
+ * listener for an \`on*\` prop it doesn't know under the name as written
+ * (\`DblClick\`, \`FocusIn\`), which never fires. React spells double-click
+ * \`onDoubleClick\`, and has no \`focusin\` or \`focusout\` handler.
  */
-type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D | UnfiredHandlers>;
+type NonReactHandlers = "onDblClick" | "onFocusIn" | "onFocusOut";
+
+/**
+ * Every handler in \`HandlersOf<D>\`, with \`D\`'s own type, the \`UnfiredCaptures<D>\`
+ * \`D\` does not declare, and the \`BaseEvents\` handlers \`D\` does not declare,
+ * except \`NonReactHandlers\`; just \`BaseEvents\` when \`D\` is \`any\`.
+ */
+type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D | UnfiredHandlers | NonReactHandlers>;
 
 /**
  * The element map with \`D\`'s handlers. A component's own event props
@@ -1010,12 +1156,18 @@ function declareAddedGlobals(
  * Corrects the JSX tool's global attribute types so valid framework usage
  * type-checks. Run it on the tool's output; it doesn't need
  * {@link injectGlobalAttributes} first (the component build calls it alone).
- * Every change is additive or loosening, except in a React project: its event
- * handlers now take React's own types, so a handler annotated with the native DOM
- * type (`(e: MouseEvent) => …`) is rejected there and `React.MouseEvent` is accepted.
+ * Every change is additive or loosening, with two exceptions. In a React project,
+ * event handlers take React's own types, so a handler annotated with the native
+ * DOM type (`(e: MouseEvent) => …`) is rejected there and `React.MouseEvent` is
+ * accepted. And outside React, `onDoubleClick` and `onKeyPressed` are rejected,
+ * because they never fire; `onDblClick` is accepted in their place.
  *
  * 1. Rewrite the mistyped `BaseProps` members ({@link JSX_BASE_PROP_FIXES}),
- *    most visibly `ref`, which rejected a React `useRef()` object.
+ *    most visibly `ref`, which rejected a React `useRef()` object, and the
+ *    `BaseEvents` handlers that never fire ({@link JSX_BASE_EVENT_FIXES}):
+ *    `onDoubleClick` becomes `onDblClick`, and `onKeyPressed` is removed. Then
+ *    add the pointer, `focusin`/`focusout`, and touch handlers the tool omits
+ *    ({@link JSX_MISSING_EVENTS}), skipping any it already emits.
  * 2. Declare the global attributes the tool omits ({@link JSX_MISSING_GLOBALS})
  *    as `AddedGlobals`, skipping any it already emits.
  * 3. Map each element as `Loose<Omit<NameProps, keyof BaseProps<Name>> &
@@ -1032,7 +1184,7 @@ function declareAddedGlobals(
  *    too ({@link addSolidJsxRuntime}), so Solid 1.x and 2.0 find them with no
  *    setup in the app.
  *
- * Throws when an expected line, the `BaseProps` block, the expected
+ * Throws when an expected line, the `BaseProps` or `BaseEvents` block, the expected
  * `Partial<…>` element types, the `CustomElements` / `CustomElementsSolidJs` maps,
  * or the React, Solid, and global `JSX` module augmentations are missing, for the same reason as
  * {@link injectGlobalAttributes}: a silent no-op would ship types that reject
@@ -1042,6 +1194,8 @@ function declareAddedGlobals(
  */
 export function adaptJsxBaseProps(contents: string): string {
   let result = applyBaseFixes(contents, JSX_BASE_PROP_FIXES, "JSX");
+  result = applyBaseFixes(result, JSX_BASE_EVENT_FIXES, "JSX");
+  result = addMissingEvents(result);
   result = declareAddedGlobals(result, JSX_MISSING_GLOBALS, "JSX");
 
   const elementEntries = result.match(/": Partial</g)?.length ?? 0;
