@@ -201,8 +201,9 @@ declare global {
 /**
  * Builds the Svelte element types with the same generator and corrections as
  * `auro init --svelte`: native event handlers in Svelte 4 (`on:click`) and
- * Svelte 5 (`onclick`) syntax, the ARIA, `data-*`, `role`, and lowercase
- * `tabindex` globals, and each component's own attributes and events. Returns
+ * Svelte 5 (`onclick`, `onclickcapture`) syntax with `e.currentTarget` typed as
+ * the element, the ARIA, `data-*`, `role`, and lowercase `tabindex` globals,
+ * Svelte's element bindings, and each component's own attributes and events. Returns
  * them as a namespace ({@link SVELTE_NAMESPACE}) without the tool's
  * `svelteHTML` block, which {@link SVELTE_AUGMENTATION} replaces.
  *
@@ -223,6 +224,12 @@ function buildSvelteNamespace(manifest: CemManifest): string {
     // Every element keeps its default tag, so each member's label is its class
     // name, as `auro init` labels an element that keeps its default tag.
     new Map(classNames.map((name) => [name, name])),
+    // The JSX types at the top of this file import each class, so a handler's
+    // `e.currentTarget` can be the element's own class. `HTMLElement &` keeps
+    // the HTMLElement members when a package's class declaration doesn't
+    // resolve its base class, and keeps a handler typed for `HTMLElement` (such
+    // as one spread from Svelte's `HTMLAttributes<HTMLElement>`) assignable.
+    new Map(classNames.map((name) => [name, `HTMLElement & ${name}`])),
   );
   if (!contents.includes(MODULE_SCOPED_SVELTE_NAMESPACE)) {
     throw new Error(

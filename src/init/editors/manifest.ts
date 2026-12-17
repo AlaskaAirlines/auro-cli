@@ -578,18 +578,18 @@ const SVELTE_GLOBAL_MEMBERS =
   "  tabindex?: number;\n";
 
 /**
- * Splice the standard ARIA / `data-*` global attributes ({@link GLOBAL_ARIA_ATTRS})
- * into a generated file's `BaseProps` block, immediately after its opening brace —
- * mirroring how `NATIVE_DOM_EVENTS` is folded into `BaseEvents`. Pass
- * `svelteGlobals: true` for the Svelte target, whose `BaseProps` also lacks the
- * lowercase HTML globals ({@link SVELTE_GLOBAL_MEMBERS} — `role`, `tabindex`); the
- * JSX tool already emits those, so pass `svelteGlobals: false` there to avoid
+ * Splices the standard ARIA and `data-*` global attributes ({@link GLOBAL_ARIA_ATTRS})
+ * into a generated file's `BaseProps` block, immediately after its opening brace,
+ * mirroring how `SVELTE_NATIVE_EVENTS` (svelteTypes.ts) is folded into `BaseEvents`.
+ * Pass `svelteGlobals: true` for the Svelte target, whose `BaseProps` also lacks
+ * the lowercase HTML globals `role` and `tabindex` ({@link SVELTE_GLOBAL_MEMBERS}).
+ * The JSX tool already emits those, so pass `svelteGlobals: false` there to avoid
  * duplicate members.
  *
- * Throws if the `BaseProps` opening is absent (e.g. an upstream reflow of the
- * community tool) rather than returning the string unchanged — a silent no-op
- * would ship element types that reject `aria-*`, so we surface the drift as a
- * loud, test-caught failure, matching `globalizeSvelteNamespace`'s convention.
+ * @throws If the `BaseProps` opening is absent, for example after an upstream
+ *   reflow of the community tool. Returning the string unchanged would ship
+ *   element types that reject `aria-*`, so the drift fails loudly in tests
+ *   instead, matching `globalizeSvelteNamespace`.
  */
 export function injectGlobalAttributes(
   contents: string,
@@ -637,6 +637,7 @@ export function injectGlobalAttributes(
  *   it does not fit `Record<string, string | number>`, and a plain string
  *   (`style="color: red"` in Preact/Solid) was rejected outright. An index
  *   signature typed `any` accepts interfaces.
+ * - `dir`: `"auto"` is valid HTML.
  * - `popover`: the empty-string form (`popover=""`) is valid HTML.
  * - `popovertarget`: takes the ID of the popover element, not a placement.
  * - `BaseProps<T extends HTMLElement>`: `T` is the component class, imported
@@ -662,6 +663,10 @@ const JSX_BASE_PROP_FIXES: readonly { from: string; to: string }[] = [
   {
     from: "  style?: Record<string, string | number>;\n",
     to: "  style?: string | Record<string, any>;\n",
+  },
+  {
+    from: '  dir?: "ltr" | "rtl";\n',
+    to: '  dir?: "ltr" | "rtl" | "auto";\n',
   },
   {
     from: '  popover?: "auto" | "hint" | "manual";\n',
@@ -926,15 +931,15 @@ const JSX_MISSING_GLOBALS: readonly {
 /**
  * Matches each element entry in the tool's `CustomElements` /
  * `CustomElementsSolidJs` maps: `Partial<NameProps [& NameSolidJsProps] &
- * BaseProps<Name> & BaseEvents>`.
+ * BaseProps<Name> & BaseEvents>`, capturing the class name too.
  */
 const JSX_ELEMENT_TYPE =
-  /Partial<(\w+Props)((?: & \w+SolidJsProps)?) & (BaseProps<\w+>) & BaseEvents>/g;
+  /Partial<(\w+Props)((?: & \w+SolidJsProps)?) & BaseProps<(\w+)> & BaseEvents>/g;
 
 /**
  * `Partial<T>` that also accepts `null` and an explicit `undefined` for each
  * member, the rule the Auro team settled on: a prop takes `null | undefined`,
- * matching the Svelte output ({@link NULLABLE_TYPE}). The tool's `Partial<…>`
+ * matching the Svelte output (`Nullable` in {@link SVELTE_PREAMBLE}). The tool's `Partial<…>`
  * element types make a prop optional but not `| undefined`, so under
  * `exactOptionalPropertyTypes` a common `prop={maybeUndefined}` is rejected, and
  * `null`, the usual "no value", never compiled. Declared once, just before
@@ -950,10 +955,131 @@ type Loose<T> = { [K in keyof T]?: T[K] | null | undefined };
 `;
 
 /**
+ * The framework attribute types the Preact and Solid maps take, declared once
+ * just before `BaseProps`, and the check for a framework that isn't installed.
+ *
+ * - `Unresolved<T>`: `true` when `T` is `any`. A framework's types are reached
+ *   through `import("preact")` and the like, behind an ignore directive, so the
+ *   file loads in a project without that framework. There the import is an
+ *   unresolved type, and the usual `0 extends 1 & T` test for `any` gives an
+ *   unresolved type too, not either branch, so every element type that used it
+ *   collapsed to `any`. Wrapped in a tuple, the unresolved type is still
+ *   assignable to anything, while a real attribute interface lacks the marker
+ *   property.
+ * - `PreactAttributes<T>`: Preact's `HTMLAttributes<T>`, its global attributes
+ *   and handlers for an element of class `T`, exported since Preact 10.28. Earlier
+ *   releases declare it only in their `JSX` namespace (before 10.25, with every
+ *   element's attributes, such as `type` and `size`, which would widen a
+ *   component's own), so the import is unresolved there and the map keeps the
+ *   native handlers.
+ * - `SolidAttributes<T>`: Solid's `JSX.HTMLAttributes<T>`, from `@solidjs/web`
+ *   in Solid 2.0 or from `solid-js` in Solid 1.x, whichever is installed.
+ * - `FrameworkAttributes<T>`: the attribute types `CustomElementsOf` can merge,
+ *   by name. `none` (`any`) leaves the element types unchanged.
+ * - `FrameworkValue<T, F>`: a prop value of type `T` as framework `F` accepts it
+ *   on its own elements. In Preact that's `T` or a signal of `T`
+ *   (`SignalLike<T>`): with `@preact/signals`, Preact passes a signal's value to
+ *   any element, custom elements included. Every other framework takes `T`.
+ * - `WithAttributes<P, A, Own, F>`: an element's props `P` merged with the
+ *   framework's attributes `A`, so every global attribute and handler the
+ *   framework types on its own elements is accepted, typed the same way: a
+ *   handler's event has the element class as `currentTarget`, Preact attributes
+ *   take a signal, Solid's take `false` to remove the attribute, and so on.
+ *   Names only one side declares keep that side's type, and a component prop
+ *   other than a handler takes it as `FrameworkValue`, so in Preact
+ *   `variant={signal}` is accepted as `aria-label={signal}` is. A name the
+ *   component declares itself (`Own`, its props outside `BaseProps`) keeps the
+ *   component's value type, as in the Svelte types ({@link declareAddedGlobals}):
+ *   a component that declares a global more narrowly than HTML, such as
+ *   auro-input's `spellcheck` (`"true" | "false"`), handles only those values, so
+ *   a boolean `spellcheck`, or a signal of one, is rejected rather than ignored
+ *   at runtime. A signal of the component's own type is accepted (auro-button's
+ *   boolean `autofocus`), since Preact passes its value through. Solid 2's
+ *   `false` to remove the attribute isn't, since `false` isn't in the
+ *   component's type. Any other handler both declare takes the framework's type.
+ *   Any other name both declare, a `BaseProps` global such as `title` or `ref`,
+ *   takes either type, so nothing either accepts is rejected. Function members
+ *   of a shared global (a callback `ref`) come from the framework alone, so an
+ *   unannotated callback still gets a contextual type. `P` is returned unchanged
+ *   when `A` is unresolved.
+ */
+const FRAMEWORK_ATTRIBUTES_TYPE = `/**
+ * \`true\` when \`T\` is \`any\`, as a framework's types are where the framework
+ * isn't installed.
+ */
+type Unresolved<T> = [T] extends [{ "auro:unresolved": true }] ? true : false;
+
+/**
+ * Preact's global attributes and handlers for an element of class \`T\`.
+ */
+// @ts-ignore -- Preact's types exist only in a Preact project
+type PreactAttributes<T> = import("preact").HTMLAttributes<T>;
+
+/**
+ * Solid 2.0's global attributes and handlers for an element of class \`T\`.
+ */
+// @ts-ignore -- Solid 2.0's types exist only in a Solid 2.0 project
+type Solid2Attributes<T> = import("@solidjs/web").JSX.HTMLAttributes<T>;
+
+/**
+ * Solid 1.x's global attributes and handlers for an element of class \`T\`.
+ */
+// @ts-ignore -- Solid 1.x's types exist only in a Solid 1.x project
+type Solid1Attributes<T> = import("solid-js").JSX.HTMLAttributes<T>;
+
+/**
+ * Solid's global attributes and handlers for an element of class \`T\`, from
+ * whichever Solid is installed.
+ */
+type SolidAttributes<T> = Unresolved<Solid2Attributes<T>> extends true ? Solid1Attributes<T> : Solid2Attributes<T>;
+
+/**
+ * The framework attribute types an element map can merge, by name.
+ */
+interface FrameworkAttributes<T> {
+  none: any;
+  preact: PreactAttributes<T>;
+}
+
+/**
+ * Preact's signal of a \`T\`, which Preact passes to an element as its value.
+ */
+// @ts-ignore -- Preact's types exist only in a Preact project
+type PreactSignal<T> = import("preact").SignalLike<T>;
+
+/**
+ * A prop value of type \`T\` as framework \`F\` accepts it on its own elements:
+ * \`T\` or a signal of \`T\` in Preact, \`T\` elsewhere.
+ */
+type FrameworkValue<T, F> = F extends "preact" ? Unresolved<PreactSignal<T>> extends true ? T : T | PreactSignal<T> : T;
+
+/**
+ * Element props \`P\` merged with a framework's attributes \`A\`. A component prop
+ * other than a handler takes framework \`F\`'s value forms; a name the component
+ * declares itself (\`Own\`) keeps the component's value type. Any other handler
+ * both declare takes the framework's type, and any other prop both declare takes
+ * either type.
+ */
+type WithAttributes<P, A, Own, F = "none"> = Unresolved<A> extends true ? P : {
+  [K in keyof P as K extends keyof A ? never : K]: K extends \`on\${string}\` ? P[K] : FrameworkValue<P[K], F>;
+} & Omit<A, keyof P> & {
+  [K in keyof Pick<P, Extract<keyof P, keyof A>>]?: K extends keyof Own
+    ? K extends \`on\${string}\` ? P[K] : FrameworkValue<P[K], F>
+    : K extends \`on\${string}\`
+      ? A[K & keyof A]
+      : Exclude<P[K], (...args: any[]) => any> | A[K & keyof A];
+};
+
+`;
+
+/**
  * The event types for a framework whose attribute interface is `D` (React's
  * `ReactAttributes`, see {@link REACT_ATTRIBUTES_TYPE}). It takes `D` as a type
  * parameter so the file itself never names a framework; when `D` is `any` (the
- * framework is not installed) everything falls back to the native handlers.
+ * framework is not installed) everything falls back to the native handlers. That
+ * check is `Unresolved<D>` ({@link FRAMEWORK_ATTRIBUTES_TYPE}): with the usual
+ * `0 extends 1 & D`, an unresolved `import("react")` made every element type
+ * `any` in the global `JSX` namespace of a project without React.
  *
  * - `UnfiredHandlers`: the handlers of React's non-delegated events, which React
  *   never calls on a custom element (see below).
@@ -1018,7 +1144,7 @@ type React18UnfiredHandlers<D> = "onToggle" extends keyof D ? never : "onChange"
  * The \`on*\` handler names \`D\` declares, except \`UnfiredHandlers\` and
  * \`React18UnfiredHandlers<D>\`; none when \`D\` is \`any\`.
  */
-type HandlersOf<D> = 0 extends 1 & D ? never : Exclude<Extract<keyof D, \`on\${string}\`>, UnfiredHandlers | React18UnfiredHandlers<D>>;
+type HandlersOf<D> = Unresolved<D> extends true ? never : Exclude<Extract<keyof D, \`on\${string}\`>, UnfiredHandlers | React18UnfiredHandlers<D>>;
 
 /**
  * The \`Capture\` forms of \`UnfiredHandlers\`, which React calls on a custom element
@@ -1041,7 +1167,7 @@ type NonReactHandlers = "onDblClick" | "onFocusIn" | "onFocusOut";
  * \`D\` does not declare, and the \`BaseEvents\` handlers \`D\` does not declare,
  * except \`NonReactHandlers\`; just \`BaseEvents\` when \`D\` is \`any\`.
  */
-type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D | UnfiredHandlers | NonReactHandlers>;
+type EventsFrom<D> = Unresolved<D> extends true ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D | UnfiredHandlers | NonReactHandlers>;
 
 /**
  * The element map with \`D\`'s handlers. A component's own event props
@@ -1120,17 +1246,24 @@ function applyBaseFixes(
 }
 
 /**
- * Declare the `members` the generator's `BaseProps` omits as a separate
+ * Declares the `members` the generator's `BaseProps` omits as a separate
  * `AddedGlobals` type, right after `BaseProps`, skipping any name `BaseProps`
  * already emits so a tool upgrade never produces a duplicate member.
  *
  * It is a separate type, not more `BaseProps` members, because the two are mapped
  * differently. A global the tool already emits wins a name collision with a
  * component's own attribute (`Omit<NameProps, keyof BaseProps>`). An added global
- * must not: real components declare `inputmode: string` and `spellcheck: string`,
- * and letting the narrower added global replace those would reject a `string`
- * wrapper prop that compiled before. So each element maps
- * `Omit<AddedGlobals, keyof NameProps>` and the component's declaration wins.
+ * must not: real components declare `inputmode` as a plain `string`, and letting
+ * the narrower added global replace it would reject a `string` wrapper prop that
+ * compiled before. So each element maps `Omit<AddedGlobals, keyof NameProps>` and
+ * the component's declaration wins.
+ *
+ * The same rule keeps a component's type when it's narrower than the global, so
+ * a Svelte wrapper that spreads `HTMLAttributes` onto it is rejected for that
+ * name. auro-input's `autocorrect` (`"on" | "off"`) and `spellcheck`
+ * (`"true" | "false"`) are like this. Widening them here would accept values the
+ * component doesn't handle, such as a boolean `spellcheck`, which auro-input's
+ * `=== "false"` check misses, so the fix belongs in the component's own types.
  */
 function declareAddedGlobals(
   contents: string,
@@ -1156,11 +1289,15 @@ function declareAddedGlobals(
  * Corrects the JSX tool's global attribute types so valid framework usage
  * type-checks. Run it on the tool's output; it doesn't need
  * {@link injectGlobalAttributes} first (the component build calls it alone).
- * Every change is additive or loosening, with two exceptions. In a React project,
+ * Every change is additive or loosening, with three exceptions. In a React project,
  * event handlers take React's own types, so a handler annotated with the native
  * DOM type (`(e: MouseEvent) => …`) is rejected there and `React.MouseEvent` is
- * accepted. And outside React, `onDoubleClick` and `onKeyPressed` are rejected,
- * because they never fire; `onDblClick` is accepted in their place.
+ * accepted. Outside React, `onDoubleClick` and `onKeyPressed` are rejected,
+ * because they never fire; `onDblClick` is accepted in their place. And in a
+ * Preact or Solid project, handlers and callback refs take that framework's own
+ * types, as on its built-in elements: a Preact callback ref receives
+ * `T | null`, so one annotated `(el: T) => …` is rejected there, as it is on a
+ * `<div>`.
  *
  * 1. Rewrite the mistyped `BaseProps` members ({@link JSX_BASE_PROP_FIXES}),
  *    most visibly `ref`, which rejected a React `useRef()` object, and the
@@ -1178,15 +1315,23 @@ function declareAddedGlobals(
  *    the Svelte generator's collision rule; the added globals don't (the second),
  *    so a component's `inputmode: string` keeps its type. `Loose` is `Partial`
  *    that also accepts `null` and an explicit `undefined` ({@link LOOSE_TYPE}).
- * 4. Make the element map generic over its event types, and point the React
- *    modules at React's own handler types ({@link REACT_MODULES_EXTENDS}).
+ *    Each is wrapped in `WithAttributes<…, Attributes, Omit<NameProps, keyof
+ *    BaseProps<Name>>, F>`, which merges in a framework's own global attributes
+ *    and handlers, typed for the element class, except where the component
+ *    declares the name itself, and lets each prop take the framework's value
+ *    forms, such as a Preact signal ({@link FRAMEWORK_ATTRIBUTES_TYPE}): Solid's
+ *    in `CustomElementsSolidJs`, and in `CustomElements`, the framework its type
+ *    parameter `F` names.
+ * 4. Make the element map generic over its event types and framework, point the
+ *    React modules at React's own handler types ({@link REACT_MODULES_EXTENDS}),
+ *    and the Preact module at Preact's attributes ({@link PREACT_MODULE_EXTENDS}).
  * 5. Add the tags to `solid-js/jsx-runtime` and `@solidjs/web/jsx-runtime`
  *    too ({@link addSolidJsxRuntime}), so Solid 1.x and 2.0 find them with no
  *    setup in the app.
  *
  * Throws when an expected line, the `BaseProps` or `BaseEvents` block, the expected
  * `Partial<…>` element types, the `CustomElements` / `CustomElementsSolidJs` maps,
- * or the React, Solid, and global `JSX` module augmentations are missing, for the same reason as
+ * or the React, Preact, Solid, and global `JSX` module augmentations are missing, for the same reason as
  * {@link injectGlobalAttributes}: a silent no-op would ship types that reject
  * valid markup.
  *
@@ -1202,10 +1347,18 @@ export function adaptJsxBaseProps(contents: string): string {
   let rewritten = 0;
   result = result.replace(
     JSX_ELEMENT_TYPE,
-    (_match, props: string, solid: string, base: string) => {
+    (_match, props: string, solid: string, name: string) => {
       rewritten += 1;
+      const base = `BaseProps<${name}>`;
       const declared = solid ? `(${props}${solid})` : props;
-      return `Loose<Omit<${props}${solid}, keyof ${base}> & ${base} & Omit<AddedGlobals, keyof ${declared}> & BaseEvents>`;
+      const own = `Omit<${props}${solid}, keyof ${base}>`;
+      const loose = `Loose<${own} & ${base} & Omit<AddedGlobals, keyof ${declared}> & BaseEvents>`;
+      // The Solid map takes Solid's attributes and the default value forms; the
+      // generic map takes those of the framework its type parameter `F` names.
+      const framework = solid
+        ? `SolidAttributes<${name}>, ${own}`
+        : `FrameworkAttributes<${name}>[F], ${own}, F`;
+      return `WithAttributes<${loose}, ${framework}>`;
     },
   );
   if (rewritten !== elementEntries) {
@@ -1222,7 +1375,7 @@ export function adaptJsxBaseProps(contents: string): string {
   if (!open) {
     throw baseDrift("JSX", "a recognizable `type BaseProps = { … }` block");
   }
-  return `${result.slice(0, open.index)}${LOOSE_TYPE}${EVENTS_FROM_TYPE}${REACT_ATTRIBUTES_TYPE}${result.slice(open.index)}`;
+  return `${result.slice(0, open.index)}${LOOSE_TYPE}${FRAMEWORK_ATTRIBUTES_TYPE}${EVENTS_FROM_TYPE}${REACT_ATTRIBUTES_TYPE}${result.slice(open.index)}`;
 }
 
 /** The tool's `solid-js` augmentation, through the line that closes it. */
@@ -1286,12 +1439,39 @@ function addSolidJsxRuntime(contents: string): string {
 }
 
 /**
- * Make the tool's `CustomElements` map generic over the event types
- * (`CustomElementsOf<E>`, with `CustomElements = CustomElementsOf<BaseEvents>`)
- * and make the three React modules extend it with React's own handler types
- * (`CustomElementsFrom<ReactAttributes>`, see {@link EVENTS_FROM_TYPE}). A
- * package whose elements have no tag names has an empty map, which is valid.
- * `CustomElementsSolidJs` and every other framework are unchanged.
+ * The tool's `preact` augmentation, which extends the native-handler map. Preact
+ * types its handlers with the element as `currentTarget`
+ * (`TargetedMouseEvent<T>`), declares capture forms (`onClickCapture`) and more
+ * events than the tool's list, and lets every attribute take a signal, so the
+ * module extends `CustomElementsPreact` ({@link CUSTOM_ELEMENTS_PREACT}).
+ */
+const PREACT_MODULE_EXTENDS =
+  /(declare module ["']preact["'] \{\n\s*namespace JSX \{\n\s*)interface IntrinsicElements extends CustomElements \{\}/g;
+
+/**
+ * The Preact element map, `CustomElementsOf<BaseEvents, "preact">`, which merges
+ * Preact's own `HTMLAttributes<T>` into each element
+ * ({@link FRAMEWORK_ATTRIBUTES_TYPE}); `CustomElements` where Preact isn't
+ * installed. Declared at the top level, like `CustomElementsSolidJs`, so the
+ * component build's split tag declarations can import it.
+ */
+const CUSTOM_ELEMENTS_PREACT = `/**
+ * The element map for Preact, with Preact's own attribute and handler types.
+ */
+export type CustomElementsPreact = CustomElementsOf<BaseEvents, "preact">;
+
+`;
+
+/**
+ * Make the tool's `CustomElements` map generic over the event types and the
+ * framework whose attributes it merges (`CustomElementsOf<E, F>`, with
+ * `CustomElements = CustomElementsOf<BaseEvents>`, which merges none), make the
+ * three React modules extend it with React's own handler types
+ * (`CustomElementsFrom<ReactAttributes>`, see {@link EVENTS_FROM_TYPE}), and
+ * make the Preact module merge Preact's attributes ({@link PREACT_MODULE_EXTENDS}).
+ * A package whose elements have no tag names has an empty map, which is valid.
+ * Qwik, Stencil, Hono, and React Native are unchanged; `CustomElementsSolidJs`
+ * already merges Solid's attributes.
  */
 function parameterizeEventTypes(contents: string): string {
   const mapOpen = "export type CustomElements = {";
@@ -1306,13 +1486,16 @@ function parameterizeEventTypes(contents: string): string {
   }
 
   const span = contents.slice(start, solid);
-  const entries = span.match(/": Loose</g)?.length ?? 0;
+  const entries = span.match(/": WithAttributes</g)?.length ?? 0;
   let swapped = 0;
   const generic = span
-    .replace(mapOpen, "export type CustomElementsOf<E> = {")
-    .replace(/& BaseEvents>;/g, () => {
+    .replace(
+      mapOpen,
+      'export type CustomElementsOf<E, F extends keyof FrameworkAttributes<HTMLElement> = "none"> = {',
+    )
+    .replace(/& BaseEvents>, FrameworkAttributes</g, () => {
       swapped += 1;
-      return "& E>;";
+      return "& E>, FrameworkAttributes<";
     });
   if (swapped !== entries) {
     throw baseDrift(
@@ -1321,7 +1504,7 @@ function parameterizeEventTypes(contents: string): string {
     );
   }
 
-  let result = `${contents.slice(0, start)}${generic.replace(/\s*$/u, "")}\n\nexport type CustomElements = CustomElementsOf<BaseEvents>;\n\n${contents.slice(solid)}`;
+  let result = `${contents.slice(0, start)}${generic.replace(/\s*$/u, "")}\n\nexport type CustomElements = CustomElementsOf<BaseEvents>;\n\n${CUSTOM_ELEMENTS_PREACT}${contents.slice(solid)}`;
 
   let reactModules = 0;
   result = result.replace(
@@ -1337,6 +1520,15 @@ function parameterizeEventTypes(contents: string): string {
       "the `react`, `react/jsx-runtime`, `react/jsx-dev-runtime` and global `JSX` augmentations",
     );
   }
+
+  let preactModules = 0;
+  result = result.replace(PREACT_MODULE_EXTENDS, (_match, head: string) => {
+    preactModules += 1;
+    return `${head}interface IntrinsicElements extends CustomElementsPreact {}`;
+  });
+  if (preactModules !== 1) {
+    throw baseDrift("JSX", "the `preact` augmentation");
+  }
   return result;
 }
 
@@ -1345,8 +1537,28 @@ function parameterizeEventTypes(contents: string): string {
  * `JSX.CSSProperties` only, but Svelte markup writes `style="color: red"`, and it
  * names a global `JSX` namespace that Svelte 5 does not provide. Both now avoid
  * `JSX`; `style` accepts a string or an object.
+ *
+ * `class`, `dir`, and `translate` are widened to what Svelte's own
+ * `HTMLAttributes` accepts, so a wrapper can spread those props onto an element:
+ *
+ * - `class`: Svelte 5 also takes arrays and objects (`class={["x", active &&
+ *   "y"]}`), which it passes to clsx. See {@link SVELTE_PREAMBLE}'s `ClassValue`.
+ * - `dir`: `"auto"` is valid HTML.
+ * - `translate`: the empty string is valid HTML and means `"yes"`.
  */
 const SVELTE_BASE_PROP_FIXES: readonly { from: string; to: string }[] = [
+  {
+    from: "  class?: string;\n",
+    to: "  class?: ClassValue;\n",
+  },
+  {
+    from: '  dir?: "ltr" | "rtl";\n',
+    to: '  dir?: "ltr" | "rtl" | "auto";\n',
+  },
+  {
+    from: '  translate?: "yes" | "no";\n',
+    to: '  translate?: "yes" | "no" | "";\n',
+  },
   {
     from: "  style?: JSX.CSSProperties;\n",
     to: "  style?: string | Record<string, any>;\n",
@@ -1366,7 +1578,8 @@ const SVELTE_BASE_PROP_FIXES: readonly { from: string; to: string }[] = [
  * markup uses the lowercase HTML names, so these are the lowercase entries of
  * {@link JSX_MISSING_GLOBALS} (the camelCase and React-only ones are dropped),
  * plus the popover trio, which the Svelte tool lacks entirely (the JSX tool
- * already emits them).
+ * already emits them). {@link adaptSvelteBaseProps} declares them together with
+ * {@link SVELTE_ONLY_GLOBALS}.
  */
 const SVELTE_MISSING_GLOBALS: readonly GlobalMember[] = [
   ...JSX_MISSING_GLOBALS.filter(({ name }) => name === name.toLowerCase()),
@@ -1388,56 +1601,186 @@ const SVELTE_MISSING_GLOBALS: readonly GlobalMember[] = [
 ];
 
 /**
- * Matches each element entry after the Svelte collision override:
- * `Partial<Omit<NameProps, keyof BaseProps> & BaseProps & Omit<BaseEvents,
- * keyof NameProps>>`.
+ * Global attributes and element bindings Svelte's `HTMLAttributes` types on every
+ * element that neither tool emits, typed as Svelte types them. Svelte supports
+ * these bindings on any element, so without them svelte-check rejects
+ * `bind:clientWidth={width}` on an Auro element. `bind:innerHTML`,
+ * `bind:innerText`, and `bind:textContent` also need `contenteditable`, which the
+ * Svelte compiler enforces.
  */
-const SVELTE_ELEMENT_TYPE =
-  /Partial<Omit<(\w+)Props, keyof BaseProps> & BaseProps & Omit<BaseEvents, keyof \1Props>>/g;
+const SVELTE_ONLY_GLOBALS: readonly GlobalMember[] = [
+  {
+    name: "autocapitalize",
+    doc: "How text typed into the element is capitalized on virtual keyboards.",
+    type: '"characters" | "off" | "on" | "none" | "sentences" | "words"',
+  },
+  {
+    name: "autocorrect",
+    doc: "Whether the browser corrects spelling as the user types.",
+    type: '"on" | "off" | ""',
+  },
+  {
+    name: "writingsuggestions",
+    doc: "Whether the browser offers writing suggestions for the element's content.",
+    type: 'boolean | "true" | "false"',
+  },
+  {
+    name: "itemid",
+    doc: "The global identifier of a microdata item.",
+    type: "string",
+  },
+  {
+    name: "itemprop",
+    doc: "Adds a microdata property to an item.",
+    type: "string",
+  },
+  {
+    name: "itemref",
+    doc: "IDs of elements elsewhere in the document that hold more properties of this microdata item.",
+    type: "string",
+  },
+  {
+    name: "itemscope",
+    doc: "Creates a microdata item.",
+    type: "boolean",
+  },
+  {
+    name: "itemtype",
+    doc: "The URL of the vocabulary that defines the microdata item's properties.",
+    type: "string",
+  },
+  {
+    name: '"bind:clientWidth"',
+    doc: "Binds the element's `clientWidth` (read-only).",
+    type: "number",
+  },
+  {
+    name: '"bind:clientHeight"',
+    doc: "Binds the element's `clientHeight` (read-only).",
+    type: "number",
+  },
+  {
+    name: '"bind:offsetWidth"',
+    doc: "Binds the element's `offsetWidth` (read-only).",
+    type: "number",
+  },
+  {
+    name: '"bind:offsetHeight"',
+    doc: "Binds the element's `offsetHeight` (read-only).",
+    type: "number",
+  },
+  {
+    name: '"bind:contentRect"',
+    doc: "Binds the element's content rectangle from a `ResizeObserver` (read-only).",
+    type: "DOMRectReadOnly",
+  },
+  {
+    name: '"bind:contentBoxSize"',
+    doc: "Binds the element's content box size from a `ResizeObserver` (read-only).",
+    type: "ResizeObserverSize[]",
+  },
+  {
+    name: '"bind:borderBoxSize"',
+    doc: "Binds the element's border box size from a `ResizeObserver` (read-only).",
+    type: "ResizeObserverSize[]",
+  },
+  {
+    name: '"bind:devicePixelContentBoxSize"',
+    doc: "Binds the element's content box size in device pixels from a `ResizeObserver` (read-only).",
+    type: "ResizeObserverSize[]",
+  },
+  {
+    name: '"bind:focused"',
+    doc: "Binds whether the element has focus (read-only).",
+    type: "boolean",
+  },
+  {
+    name: '"bind:innerHTML"',
+    doc: "Binds the element's `innerHTML`. The element must be `contenteditable`.",
+    type: "string",
+  },
+  {
+    name: '"bind:innerText"',
+    doc: "Binds the element's `innerText`. The element must be `contenteditable`.",
+    type: "string",
+  },
+  {
+    name: '"bind:textContent"',
+    doc: "Binds the element's `textContent`. The element must be `contenteditable`.",
+    type: "string",
+  },
+];
 
 /**
- * `Partial<T>` that also accepts `null` (and an explicit `undefined`) for each
- * member. In Svelte `null` is the normal way to say "no value": Svelte's own
- * attribute types allow it (`id?: string | undefined | null`), and at runtime it
- * sets the property to `null` when the element has one and removes the attribute
- * when it does not. The tool's `Partial<…>` allowed only `undefined`, so
- * `<auro-input error={message}>` with `message: string | null` was rejected.
- * Declared once, just before `BaseProps`, and used by every Svelte element type.
+ * Matches each element entry after the Svelte collision override:
+ * `Partial<Omit<NameProps, keyof BaseProps> & BaseProps & Omit<BaseEvents<Element>,
+ * keyof NameProps>>`, capturing the class-name stem and the `BaseEvents<Element>`
+ * reference (the type argument is optional, so the tool's own form still matches).
  */
-const NULLABLE_TYPE = `/**
+const SVELTE_ELEMENT_TYPE =
+  /Partial<Omit<(\w+)Props, keyof BaseProps> & BaseProps & Omit<(BaseEvents(?:<[^<>]+>)?), keyof \1Props>>/g;
+
+/**
+ * Types declared once, just before `BaseProps`:
+ *
+ * - `Nullable<T>`: `Partial<T>` that also accepts `null` (and an explicit
+ *   `undefined`) for each member, used by every Svelte element type. In Svelte
+ *   `null` is the normal way to say "no value": Svelte's own attribute types
+ *   allow it (`id?: string | undefined | null`), and at runtime it sets the
+ *   property to `null` when the element has one and removes the attribute when
+ *   it does not. The tool's `Partial<…>` allowed only `undefined`, so
+ *   `<auro-input error={message}>` with `message: string | null` was rejected.
+ * - `ClassValue`: what the `class` attribute accepts. Svelte 5 passes an array or
+ *   object `class` value to clsx, so this is clsx's own `ClassValue`, which also
+ *   accepts every value Svelte's `ClassValue` does. Declared here rather than
+ *   imported from `svelte/elements` for the reason given at `SVELTE_NATIVE_EVENTS`
+ *   in svelteTypes.ts.
+ */
+const SVELTE_PREAMBLE = `/**
  * \`Partial<T>\` that also accepts \`null\` for each member, as Svelte's own
  * attribute types do.
  */
 type Nullable<T> = { [K in keyof T]?: T[K] | null | undefined };
 
+/**
+ * A \`class\` value: a string, or the arrays and objects Svelte 5 combines into
+ * one with clsx.
+ */
+type ClassValue = ClassValue[] | Record<string, any> | string | number | bigint | boolean | null | undefined;
+
 `;
 
 /**
  * Correct the Svelte tool's global attribute types: let `style` take a string,
- * declare the globals it omits as `AddedGlobals`, mapped so a component's own
+ * widen `class`, `dir`, and `translate` ({@link SVELTE_BASE_PROP_FIXES}),
+ * declare the globals and bindings it omits as `AddedGlobals`, mapped so a component's own
  * declaration of the same name wins (see {@link declareAddedGlobals}), and map each
- * element with {@link NULLABLE_TYPE} so a prop accepts `null`. Run it on
+ * element with `Nullable` ({@link SVELTE_PREAMBLE}) so a prop accepts `null`. Run it on
  * the tool's output *after* the collision override has rewritten the element
  * types, since it extends that mapping. Additive, and throws on drift like
  * {@link adaptJsxBaseProps}.
  */
 export function adaptSvelteBaseProps(contents: string): string {
   const fixed = applyBaseFixes(contents, SVELTE_BASE_PROP_FIXES, "Svelte");
-  const declared = declareAddedGlobals(fixed, SVELTE_MISSING_GLOBALS, "Svelte");
+  const declared = declareAddedGlobals(
+    fixed,
+    [...SVELTE_MISSING_GLOBALS, ...SVELTE_ONLY_GLOBALS],
+    "Svelte",
+  );
 
   const elementEntries = declared.match(/": Partial</g)?.length ?? 0;
   let rewritten = 0;
   const mapped = declared.replace(
     SVELTE_ELEMENT_TYPE,
-    (_match, props: string) => {
+    (_match, props: string, events: string) => {
       rewritten += 1;
-      return `Nullable<Omit<${props}Props, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof ${props}Props> & Omit<BaseEvents, keyof ${props}Props>>`;
+      return `Nullable<Omit<${props}Props, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof ${props}Props> & Omit<${events}, keyof ${props}Props>>`;
     },
   );
   if (rewritten !== elementEntries) {
     throw baseDrift(
       "Svelte",
-      "element types in the form `Partial<Omit<NameProps, keyof BaseProps> & BaseProps & Omit<BaseEvents, keyof NameProps>>`",
+      "element types in the form `Partial<Omit<NameProps, keyof BaseProps> & BaseProps & Omit<BaseEvents<Element>, keyof NameProps>>`",
     );
   }
 
@@ -1445,5 +1788,5 @@ export function adaptSvelteBaseProps(contents: string): string {
   if (!open) {
     throw baseDrift("Svelte", "a recognizable `type BaseProps = { … }` block");
   }
-  return `${mapped.slice(0, open.index)}${NULLABLE_TYPE}${mapped.slice(open.index)}`;
+  return `${mapped.slice(0, open.index)}${SVELTE_PREAMBLE}${mapped.slice(open.index)}`;
 }

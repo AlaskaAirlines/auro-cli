@@ -3,11 +3,11 @@
  * Svelte markup tag + prop IntelliSense through the Svelte language server.
  * Pure: `(components, resolvedTags) → EditorArtifact`.
  *
- * The Svelte tool has no per-tag rename hook (no `tagFormatter`), so — like the
- * HTML target — the resolved tags are baked in by pre-swapping the manifest
+ * The Svelte tool has no per-tag rename hook (no `tagFormatter`), so, like the
+ * HTML target, the resolved tags are baked in by pre-swapping the manifest
  * ({@link buildManifest} with `resolvedTags`). We deliberately do NOT pass
  * `componentTypePath`: the tool types each attribute as `Component['field']` only
- * when that hook is set, else it inlines the CEM's own `type.text` — and the
+ * when that hook is set, else it inlines the CEM's own `type.text`, and the
  * class-indexed form resolves to `any` because the shipped Auro packages ship
  * unresolvable class declarations (auro-button's `dist/index.d.ts` imports from a
  * non-published `src/`; auro-formkit subpaths carry no `types` condition). Inlining
@@ -18,15 +18,19 @@
  *
  * A CEM only declares a component's *own* events, so native DOM event handlers
  * (`on:click`, `on:focus`, …) would otherwise be absent from every element type.
- * Unlike the JSX tool there is no `includeDefaultDOMEvents` flag here — its only
+ * Unlike the JSX tool there is no `includeDefaultDOMEvents` flag here; its only
  * lever is `globalEvents`, a string spliced verbatim into the shared
- * `type BaseEvents = { … }`. We pass {@link NATIVE_DOM_EVENTS} (the same 54-event
- * set the JSX types use, in Svelte-4 `on:` directive form, lib.dom types only)
- * so those handlers type-check on every element.
+ * `type BaseEvents = { … }`. We pass the events Svelte's own `svelte/elements`
+ * types on every element ({@link SVELTE_NATIVE_EVENTS}), each in the Svelte 4
+ * `on:` directive, Svelte 5 property, and Svelte 5 capture form, so those
+ * handlers type-check on every element. {@link parameterizeBaseEvents} makes
+ * `BaseEvents` generic over the element, so `e.currentTarget` is the element as
+ * in Svelte's own types, and {@link targetComponentEvents} does the same for a
+ * component's own events.
  *
  * The tool's `BaseProps` omits `role`, `tabindex`, `aria-*`, and `data-*` (it spells
  * tab order as React's camelCase `tabIndex`), and the generated element type
- * *replaces* the tag's intrinsic type — so `<auro-button aria-label="Save" />` and
+ * *replaces* the tag's intrinsic type, so `<auro-button aria-label="Save" />` and
  * `<auro-button tabindex="0" />` are flagged as unknown props.
  * {@link injectGlobalAttributes} (`svelteGlobals: true`, since Svelte's `BaseProps`
  * lacks even the lowercase `role` / `tabindex` HTML globals) splices those plus the
@@ -35,15 +39,17 @@
  * Post-processing passes fix what the community tool can't express on its own:
  * {@link labelComponentMembers} (mark component-owned members so IntelliSense
  * distinguishes them from inherited global HTML attributes),
- * {@link addSvelte5EventHandlers} (Svelte 4 *and* 5 event syntax — this also
- * derives the Svelte-5 property form of the native events above),
+ * {@link addSvelte5EventHandlers} (Svelte 4 *and* 5 syntax for a component's
+ * own events),
  * {@link injectGlobalAttributes} (ARIA / `data-*` into `BaseProps`),
  * {@link normalizeEventTypes} (an event with no detail type is `CustomEvent<any>`,
  * not `CustomEvent<never>`; an event typed as an event is that event, not a
  * `CustomEvent` wrapping it),
- * {@link adaptSvelteBaseProps} (accept a string `style` and `null` on any prop; add the globals the
- * tool omits, such as `inert` and `popovertarget`, so that a component's own
- * declaration of the same name still wins), and
+ * {@link adaptSvelteBaseProps} (accept a string `style` and `null` on any prop;
+ * accept Svelte's `class` arrays and objects, `dir="auto"`, and `translate=""`;
+ * add the globals and element bindings the tool omits, such as `inert`,
+ * `popovertarget`, and `bind:clientWidth`, so that a component's own declaration
+ * of the same name still wins), and
  * {@link globalizeSvelteNamespace} (global vs module-scoped augmentation).
  *
  * The tool types props from CEM *attributes*, which are lowercase, so
@@ -51,7 +57,7 @@
  * differs only by case (`multiselect` → `multiSelect`); Svelte 5 sets a property
  * when the name exists on the element, so `multiSelect={true}` works at runtime.
  *
- * @see docs/pt-m2-completion-plan.md → build-order step 2.
+ * @see docs/plan/auro_init_cem-check/pt-m2-completion-plan.md → build-order step 2.
  */
 
 import { readFileSync } from "node:fs";
@@ -95,86 +101,292 @@ const GLOBAL_SVELTE_NAMESPACE = `declare global {
 }`;
 
 /**
- * Native DOM event handlers to fold into the shared `BaseEvents` type via the
- * tool's `globalEvents` option (spliced verbatim inside `type BaseEvents = {…}`).
- * Mirrors the 38 events `@wc-toolkit/jsx-types` injects with
- * `includeDefaultDOMEvents`, plus the pointer, focusin/focusout, and touch events
- * that list lacks (the JSX side adds the same 16 through `JSX_MISSING_EVENTS`),
- * translated to real DOM event names in Svelte-4 `"on:<name>"` directive form; {@link addSvelte5EventHandlers} then derives the
- * Svelte-5 `"on<name>"` property sibling for each. All handler types are lib.dom
- * globals, so the artifact stays self-contained (no `svelte/elements` import).
+ * The native events Svelte types on every element, grouped as in the
+ * `DOMAttributes` interface of `svelte/elements`, as `[event name, event type]`.
+ * Each becomes three `BaseEvents` members ({@link renderNativeEvents}): the Svelte
+ * 4 directive (`"on:click"`), the Svelte 5 property (`"onclick"`), and the Svelte
+ * 5 capture-phase property (`"onclickcapture"`). A test compares this table with
+ * the installed `svelte/elements`, so a Svelte release that adds or retypes an
+ * event fails the suite instead of drifting silently.
  *
- * Ends with a trailing newline and 2-space indentation so it slots cleanly
- * between the tool's `type BaseEvents = {` and `};`.
+ * The event types are lib.dom globals (plus `CustomEvent<null>` for Svelte's own
+ * transition events), so the artifact needs no `svelte/elements` import: the
+ * build writes these types into `dist/custom-element-jsx.d.ts`, which React and
+ * Solid projects load too. Two are newer than some TypeScript releases' lib.dom
+ * ({@link NEWER_DOM_EVENT_TYPES}).
  */
-const NATIVE_DOM_EVENTS = `
-  // Mouse events
-  "on:click"?: (e: MouseEvent) => void;
-  "on:contextmenu"?: (e: MouseEvent) => void;
-  "on:dblclick"?: (e: MouseEvent) => void;
-  "on:mousedown"?: (e: MouseEvent) => void;
-  "on:mouseenter"?: (e: MouseEvent) => void;
-  "on:mouseleave"?: (e: MouseEvent) => void;
-  "on:mousemove"?: (e: MouseEvent) => void;
-  "on:mouseout"?: (e: MouseEvent) => void;
-  "on:mouseover"?: (e: MouseEvent) => void;
-  "on:mouseup"?: (e: MouseEvent) => void;
-  // Drag events
-  "on:drag"?: (e: DragEvent) => void;
-  "on:dragend"?: (e: DragEvent) => void;
-  "on:dragenter"?: (e: DragEvent) => void;
-  "on:dragexit"?: (e: DragEvent) => void;
-  "on:dragleave"?: (e: DragEvent) => void;
-  "on:dragover"?: (e: DragEvent) => void;
-  "on:dragstart"?: (e: DragEvent) => void;
-  "on:drop"?: (e: DragEvent) => void;
-  // Keyboard events
-  "on:keydown"?: (e: KeyboardEvent) => void;
-  "on:keyup"?: (e: KeyboardEvent) => void;
-  "on:keypress"?: (e: KeyboardEvent) => void;
-  // Focus events
-  "on:focus"?: (e: FocusEvent) => void;
-  "on:blur"?: (e: FocusEvent) => void;
-  // Form events
-  "on:change"?: (e: Event) => void;
-  "on:input"?: (e: Event) => void;
-  "on:submit"?: (e: Event) => void;
-  "on:reset"?: (e: Event) => void;
-  // Scroll / wheel events
-  "on:scroll"?: (e: UIEvent) => void;
-  "on:wheel"?: (e: WheelEvent) => void;
-  // Animation / transition events
-  "on:animationstart"?: (e: AnimationEvent) => void;
-  "on:animationend"?: (e: AnimationEvent) => void;
-  "on:animationiteration"?: (e: AnimationEvent) => void;
-  "on:transitionend"?: (e: TransitionEvent) => void;
-  // Resource events
-  "on:load"?: (e: Event) => void;
-  "on:error"?: (e: Event) => void;
-  // Clipboard events
-  "on:copy"?: (e: ClipboardEvent) => void;
-  "on:cut"?: (e: ClipboardEvent) => void;
-  "on:paste"?: (e: ClipboardEvent) => void;
-  // Pointer events
-  "on:pointerdown"?: (e: PointerEvent) => void;
-  "on:pointerup"?: (e: PointerEvent) => void;
-  "on:pointermove"?: (e: PointerEvent) => void;
-  "on:pointerenter"?: (e: PointerEvent) => void;
-  "on:pointerleave"?: (e: PointerEvent) => void;
-  "on:pointerover"?: (e: PointerEvent) => void;
-  "on:pointerout"?: (e: PointerEvent) => void;
-  "on:pointercancel"?: (e: PointerEvent) => void;
-  "on:gotpointercapture"?: (e: PointerEvent) => void;
-  "on:lostpointercapture"?: (e: PointerEvent) => void;
-  // Bubbling focus events
-  "on:focusin"?: (e: FocusEvent) => void;
-  "on:focusout"?: (e: FocusEvent) => void;
-  // Touch events
-  "on:touchstart"?: (e: TouchEvent) => void;
-  "on:touchend"?: (e: TouchEvent) => void;
-  "on:touchmove"?: (e: TouchEvent) => void;
-  "on:touchcancel"?: (e: TouchEvent) => void;
-`;
+export const SVELTE_NATIVE_EVENTS: readonly (readonly [
+  group: string,
+  events: readonly (readonly [name: string, type: string])[],
+])[] = [
+  [
+    "Clipboard events",
+    [
+      ["copy", "ClipboardEvent"],
+      ["cut", "ClipboardEvent"],
+      ["paste", "ClipboardEvent"],
+    ],
+  ],
+  [
+    "Composition events",
+    [
+      ["compositionend", "CompositionEvent"],
+      ["compositionstart", "CompositionEvent"],
+      ["compositionupdate", "CompositionEvent"],
+    ],
+  ],
+  [
+    "Focus events",
+    [
+      ["focus", "FocusEvent"],
+      ["focusin", "FocusEvent"],
+      ["focusout", "FocusEvent"],
+      ["blur", "FocusEvent"],
+    ],
+  ],
+  [
+    "Form events",
+    [
+      ["change", "Event"],
+      ["beforeinput", "InputEvent"],
+      ["input", "Event"],
+      ["reset", "Event"],
+      ["submit", "SubmitEvent"],
+      ["invalid", "Event"],
+      ["formdata", "FormDataEvent"],
+    ],
+  ],
+  [
+    "Resource events",
+    [
+      ["load", "Event"],
+      ["error", "Event"],
+    ],
+  ],
+  [
+    "Popover events",
+    [
+      ["beforetoggle", "ToggleEvent"],
+      ["toggle", "ToggleEvent"],
+    ],
+  ],
+  [
+    "Content visibility events",
+    [
+      [
+        "contentvisibilityautostatechange",
+        "ContentVisibilityAutoStateChangeEvent",
+      ],
+    ],
+  ],
+  [
+    "Keyboard events",
+    [
+      ["keydown", "KeyboardEvent"],
+      ["keypress", "KeyboardEvent"],
+      ["keyup", "KeyboardEvent"],
+    ],
+  ],
+  [
+    "Media events",
+    [
+      ["abort", "Event"],
+      ["canplay", "Event"],
+      ["canplaythrough", "Event"],
+      ["cuechange", "Event"],
+      ["durationchange", "Event"],
+      ["emptied", "Event"],
+      ["encrypted", "Event"],
+      ["ended", "Event"],
+      ["loadeddata", "Event"],
+      ["loadedmetadata", "Event"],
+      ["loadstart", "Event"],
+      ["pause", "Event"],
+      ["play", "Event"],
+      ["playing", "Event"],
+      ["progress", "Event"],
+      ["ratechange", "Event"],
+      ["seeked", "Event"],
+      ["seeking", "Event"],
+      ["stalled", "Event"],
+      ["suspend", "Event"],
+      ["timeupdate", "Event"],
+      ["volumechange", "Event"],
+      ["waiting", "Event"],
+    ],
+  ],
+  [
+    "Mouse and drag events",
+    [
+      ["auxclick", "MouseEvent"],
+      ["click", "MouseEvent"],
+      ["contextmenu", "MouseEvent"],
+      ["dblclick", "MouseEvent"],
+      ["drag", "DragEvent"],
+      ["dragend", "DragEvent"],
+      ["dragenter", "DragEvent"],
+      ["dragexit", "DragEvent"],
+      ["dragleave", "DragEvent"],
+      ["dragover", "DragEvent"],
+      ["dragstart", "DragEvent"],
+      ["drop", "DragEvent"],
+      ["mousedown", "MouseEvent"],
+      ["mouseenter", "MouseEvent"],
+      ["mouseleave", "MouseEvent"],
+      ["mousemove", "MouseEvent"],
+      ["mouseout", "MouseEvent"],
+      ["mouseover", "MouseEvent"],
+      ["mouseup", "MouseEvent"],
+    ],
+  ],
+  [
+    "Selection events",
+    [
+      ["select", "Event"],
+      ["selectionchange", "Event"],
+      ["selectstart", "Event"],
+    ],
+  ],
+  [
+    "Touch events",
+    [
+      ["touchcancel", "TouchEvent"],
+      ["touchend", "TouchEvent"],
+      ["touchmove", "TouchEvent"],
+      ["touchstart", "TouchEvent"],
+    ],
+  ],
+  [
+    "Pointer events",
+    [
+      ["gotpointercapture", "PointerEvent"],
+      ["pointercancel", "PointerEvent"],
+      ["pointerdown", "PointerEvent"],
+      ["pointerenter", "PointerEvent"],
+      ["pointerleave", "PointerEvent"],
+      ["pointermove", "PointerEvent"],
+      ["pointerout", "PointerEvent"],
+      ["pointerover", "PointerEvent"],
+      ["pointerup", "PointerEvent"],
+      ["lostpointercapture", "PointerEvent"],
+    ],
+  ],
+  [
+    "Gamepad events",
+    [
+      ["gamepadconnected", "GamepadEvent"],
+      ["gamepaddisconnected", "GamepadEvent"],
+    ],
+  ],
+  [
+    "Scroll and resize events",
+    [
+      ["scroll", "UIEvent"],
+      ["scrollend", "UIEvent"],
+      ["resize", "UIEvent"],
+    ],
+  ],
+  ["Wheel events", [["wheel", "WheelEvent"]]],
+  [
+    "Animation events",
+    [
+      ["animationstart", "AnimationEvent"],
+      ["animationend", "AnimationEvent"],
+      ["animationiteration", "AnimationEvent"],
+    ],
+  ],
+  [
+    "Transition events",
+    [
+      ["transitionstart", "TransitionEvent"],
+      ["transitionrun", "TransitionEvent"],
+      ["transitionend", "TransitionEvent"],
+      ["transitioncancel", "TransitionEvent"],
+    ],
+  ],
+  [
+    "Svelte transition events",
+    [
+      ["outrostart", "CustomEvent<null>"],
+      ["outroend", "CustomEvent<null>"],
+      ["introstart", "CustomEvent<null>"],
+      ["introend", "CustomEvent<null>"],
+    ],
+  ],
+  [
+    "Message events",
+    [
+      ["message", "MessageEvent"],
+      ["messageerror", "MessageEvent"],
+    ],
+  ],
+  ["Document events", [["visibilitychange", "Event"]]],
+  [
+    "Other global events",
+    [
+      ["beforematch", "Event"],
+      ["cancel", "Event"],
+      ["close", "Event"],
+      ["fullscreenchange", "Event"],
+      ["fullscreenerror", "Event"],
+    ],
+  ],
+];
+
+/**
+ * Events Svelte types without a capture-phase property. `mouseenter` and
+ * `mouseleave` don't bubble, and the gamepad events fire on `window`.
+ */
+export const SVELTE_EVENTS_WITHOUT_CAPTURE: ReadonlySet<string> = new Set([
+  "mouseenter",
+  "mouseleave",
+  "gamepadconnected",
+  "gamepaddisconnected",
+]);
+
+/**
+ * Event types in {@link SVELTE_NATIVE_EVENTS} that some TypeScript releases'
+ * lib.dom lacks: `ToggleEvent` arrived in TypeScript 5.2, and
+ * `ContentVisibilityAutoStateChangeEvent` later. Naming one directly would fail a
+ * project on an older compiler with `skipLibCheck: false`, and the build's
+ * `dist/custom-element-jsx.d.ts` reaches React and Solid projects too. These are
+ * written as `DomEvent<"Name">` instead ({@link EVENT_HANDLER_TYPE}), which is the
+ * lib.dom type where it exists and `Event` where it doesn't.
+ */
+const NEWER_DOM_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "ToggleEvent",
+  "ContentVisibilityAutoStateChangeEvent",
+]);
+
+/**
+ * Renders {@link SVELTE_NATIVE_EVENTS} as `BaseEvents` members, ready for the
+ * tool's `globalEvents` option, which splices the string verbatim inside `type
+ * BaseEvents = {…}`. Each handler is `EventHandler<Event, T>`, where `T` is the
+ * element ({@link parameterizeBaseEvents}), so `e.currentTarget` is the element,
+ * as in Svelte's own types. The tool's string has 2-space indentation and ends in
+ * a newline so it slots between `type BaseEvents = {` and `};`.
+ * {@link addSvelte5EventHandlers} only matches `=> void;` handlers, so it leaves
+ * these alone.
+ */
+function renderNativeEvents(): string {
+  const lines = SVELTE_NATIVE_EVENTS.flatMap(([group, events]) => [
+    `  // ${group}`,
+    ...events.flatMap(([name, type]) => {
+      const event = NEWER_DOM_EVENT_TYPES.has(type)
+        ? `DomEvent<"${type}">`
+        : type;
+      const handler = `EventHandler<${event}, T>;`;
+      return [
+        `  "on:${name}"?: ${handler}`,
+        `  "on${name}"?: ${handler}`,
+        ...(SVELTE_EVENTS_WITHOUT_CAPTURE.has(name)
+          ? []
+          : [`  "on${name}capture"?: ${handler}`]),
+      ];
+    }),
+  ]);
+  return `\n${lines.join("\n")}\n`;
+}
 
 /**
  * The community tool emits every event handler in Svelte 4 *directive* form only
@@ -205,25 +417,26 @@ function addSvelte5EventHandlers(contents: string): string {
 
 /**
  * Resolve name collisions between a component's CEM members and the shared
- * `BaseProps`/`BaseEvents` blocks — ASYMMETRICALLY, because the right winner
+ * `BaseProps`/`BaseEvents` blocks ASYMMETRICALLY, because the right winner
  * differs for events vs global attributes.
  *
- * Every element is mapped as `Partial<<Name>Props & BaseProps & BaseEvents>`.
+ * The tool maps every element as `Partial<<Name>Props & BaseProps & BaseEvents>`.
  * `BaseProps` carries the inherited global HTML attributes (`tabindex`, `id`,
- * `role`, …) and {@link NATIVE_DOM_EVENTS} folds 54 native handlers into
+ * `role`, …) and {@link SVELTE_NATIVE_EVENTS} folds the native handlers into
  * `BaseEvents`. A TypeScript intersection of object types intersects SAME-NAMED
- * members, so any name a component redeclares collides with the base copy — and a
+ * members, so any name a component redeclares collides with the base copy, and a
  * bare intersection breaks a legitimate value two different ways:
  *
- *   • Events — a CEM event named like a native one (`input`, `click`, `change`,
+ *   • Events: a CEM event named like a native one (`input`, `click`, `change`,
  *     `submit`, `load`, `error`, `scroll`, …) is in both `<Name>Props` (typed
- *     `(e: CustomEvent<…>) => void`) and `BaseEvents` (typed `(e: Event | …) =>
- *     void`). The member becomes `((e: CustomEvent) => void) & ((e: Event) =>
- *     void)`; a handler must satisfy BOTH, and the intended CustomEvent handler is
- *     rejected by the native half (parameter contravariance).
- *   • Attributes — a CEM attribute whose type differs from the injected global
+ *     `EventHandler<CustomEvent<…>, Element>`) and `BaseEvents` (typed
+ *     `EventHandler<Event | …, Element>`). The member becomes the intersection of
+ *     the two handler types; a handler must satisfy BOTH, and the intended
+ *     CustomEvent handler is rejected by the native half (parameter
+ *     contravariance).
+ *   • Attributes: a CEM attribute whose type differs from the injected global
  *     (auro-button documents `tabindex` as a `string` for its `.tabindex` property
- *     form, while the global `tabindex` is deliberately `number` — svelte2tsx
+ *     form, while the global `tabindex` is deliberately `number`, since svelte2tsx
  *     coerces the literal in `tabindex="0"` to a number; see {@link
  *     injectGlobalAttributes}). The member becomes `string & number` = `never`,
  *     which under `Partial<>` is `undefined`, so even a valid `tabindex="0"` is
@@ -231,23 +444,32 @@ function addSvelte5EventHandlers(contents: string): string {
  *
  * The winner differs by kind:
  *
- *   • For EVENTS the component wins — its CEM `CustomEvent` signature is strictly
+ *   • For EVENTS the component wins: its CEM `CustomEvent` signature is strictly
  *     more precise than the generic native handler, so `BaseEvents` yields the
- *     colliding name: `Omit<BaseEvents, keyof <Name>Props>`.
- *   • For global ATTRIBUTES the base wins — the global carries the framework's
+ *     colliding name: `Omit<BaseEvents<Element>, keyof <Name>Props>`.
+ *   • For global ATTRIBUTES the base wins: the global carries the framework's
  *     coercion-aware typing (`tabindex: number`), which a CEM restating the
  *     attribute as a raw `string` would only degrade, so the component's props
  *     yield the colliding global names: `Omit<<Name>Props, keyof BaseProps>`.
  *
  * Net mapping:
- * `Partial<Omit<<Name>Props, keyof BaseProps> & BaseProps & Omit<BaseEvents, keyof <Name>Props>>`.
+ * `Partial<Omit<<Name>Props, keyof BaseProps> & BaseProps & Omit<BaseEvents<Element>, keyof <Name>Props>>`,
+ * where `Element` is the element's type ({@link overrideCollidingBaseMembers}).
  * A component-only attribute (`variant`, `shape`, …) is in neither base block, so
  * it is untouched; a component that redeclares nothing collides on nothing.
  */
 const CUSTOM_ELEMENT_MAPPING =
   /^(\s*"[^"]+": Partial<)(\w+)Props & BaseProps & BaseEvents(>;)$/gm;
 
-function overrideCollidingBaseMembers(contents: string): string {
+/**
+ * Also passes each element's type to `BaseEvents` ({@link parameterizeBaseEvents}),
+ * so a native handler's `e.currentTarget` is that element. `elementType` maps a
+ * class name to the type; see {@link renderSvelteElementTypes}.
+ */
+function overrideCollidingBaseMembers(
+  contents: string,
+  elementType: (className: string) => string,
+): string {
   let matched = false;
   const next = contents.replace(
     CUSTOM_ELEMENT_MAPPING,
@@ -255,7 +477,7 @@ function overrideCollidingBaseMembers(contents: string): string {
       matched = true;
       return (
         `${head}Omit<${name}Props, keyof BaseProps> & BaseProps &` +
-        ` Omit<BaseEvents, keyof ${name}Props>${tail}`
+        ` Omit<BaseEvents<${elementType(name)}>, keyof ${name}Props>${tail}`
       );
     },
   );
@@ -274,6 +496,99 @@ function overrideCollidingBaseMembers(contents: string): string {
     );
   }
   return next;
+}
+
+/** The tool's `BaseEvents` opening line. */
+const BASE_EVENTS_OPEN = "type BaseEvents = {\n";
+
+/**
+ * The types the handlers use, declared in the artifact rather than imported, for
+ * the reason given at {@link SVELTE_NATIVE_EVENTS}:
+ *
+ * - `EventHandler<E, T>`: Svelte's handler shape (`EventHandler` in
+ *   `svelte/elements`), the event with `currentTarget` narrowed to the element
+ *   the handler is on. Unconstrained, so an unusual event type in a manifest
+ *   can't break the file.
+ * - `DomEvent<Name>`: the lib.dom event type `Name`, read through `typeof
+ *   globalThis` so that a compiler whose lib.dom lacks it gets `Event` instead of
+ *   an error ({@link NEWER_DOM_EVENT_TYPES}).
+ */
+const EVENT_HANDLER_TYPE = `/**
+ * An event handler whose \`currentTarget\` is the element it's on, the shape of
+ * Svelte's own \`EventHandler\` type.
+ */
+type EventHandler<E, T> = (event: E & { currentTarget: EventTarget & T }) => any;
+
+/**
+ * The DOM event type \`Name\`, or \`Event\` when this TypeScript release's lib.dom
+ * doesn't declare it.
+ */
+type DomEvent<Name extends string> = typeof globalThis extends Record<Name, { prototype: infer E }> ? E : Event;
+
+`;
+
+/**
+ * Make `BaseEvents` generic over the element type `T` that its handlers
+ * ({@link renderNativeEvents}) give `currentTarget`, and declare
+ * {@link EVENT_HANDLER_TYPE} just before it. Without `T`, `e.currentTarget` was
+ * `EventTarget | null`, so `onclick={(e) => e.currentTarget.closest("form")}`
+ * failed, and so did a handler typed with Svelte's own `MouseEventHandler<…>`,
+ * which wrapper components pass through.
+ *
+ * @throws If the tool no longer emits {@link BASE_EVENTS_OPEN}, for the same
+ *   reason as {@link globalizeSvelteNamespace}.
+ */
+function parameterizeBaseEvents(contents: string): string {
+  if (!contents.includes(BASE_EVENTS_OPEN)) {
+    throw new Error(
+      "custom-element-svelte-integration no longer emits the expected " +
+        "`type BaseEvents = {` block; the handler typing in svelteTypes.ts " +
+        "must be updated to match the new output.",
+    );
+  }
+  return contents.replace(
+    BASE_EVENTS_OPEN,
+    `${EVENT_HANDLER_TYPE}type BaseEvents<T> = {\n`,
+  );
+}
+
+/**
+ * One component event handler after {@link normalizeEventTypes} and
+ * {@link addSvelte5EventHandlers}: `"on:name"?: (e: Type) => void;` or
+ * `"onname"?: …`, possibly wrapped over several lines by prettier. The lookahead
+ * stops a match at the next entry or comment, as in {@link WRAPPED_EVENT_HANDLER}.
+ */
+const COMPONENT_EVENT_HANDLER =
+  /^([ \t]*"on:?[^"]+"\?: )\(\s*e: ((?:(?!\n[ \t]*["/])[\s\S])*?),?\s*\) => void;$/gmu;
+
+/**
+ * Types each component event handler as {@link EVENT_HANDLER_TYPE} on its
+ * element, as the native handlers are, so `e.currentTarget` is the element in
+ * component events too. A wrapper can then spread Svelte's `HTMLAttributes` onto
+ * a component whose event shares a name with a native event that Svelte types as
+ * a plain `Event`, such as the formkit `input`, `change`, and `reset` events:
+ * Svelte's `oninput` handler expects that `currentTarget`. `submit` is the
+ * exception. Svelte types `onsubmit` and `on:submit` with a `SubmitEvent`, which
+ * auro-form's `CustomEvent` isn't, so a spread that includes them is rejected.
+ * That error is correct: the handler would read a `submitter` that isn't there.
+ * Blocks for classes `elementType` doesn't know (`BaseProps`) are left alone.
+ */
+function targetComponentEvents(
+  contents: string,
+  elementType: (className: string) => string | undefined,
+): string {
+  return contents.replace(PROPS_BLOCK, (whole, className, body) => {
+    const element = elementType(className);
+    if (element === undefined) {
+      return whole;
+    }
+    const targeted = body.replace(
+      COMPONENT_EVENT_HANDLER,
+      (_match: string, head: string, type: string) =>
+        `${head}EventHandler<${type.replace(/\s+/gu, " ").trim()}, ${element}>;`,
+    );
+    return `type ${className}Props = {\n${targeted}\n};`;
+  });
 }
 
 /**
@@ -543,9 +858,12 @@ export function buildSvelteTypes(
 /**
  * Generates the Svelte element types for `manifest` and applies the fixes
  * `auro init` makes to the generator's output: native DOM handlers in Svelte 4
- * and 5 syntax, the ARIA, `data-*`, `role`, and `tabindex` globals, the
- * collision rules, and `null` on every prop. `markerByClass` maps a class name
- * to the label shown in front of its members' docs.
+ * and 5 syntax, the ARIA, `data-*`, `role`, and `tabindex` globals, Svelte's
+ * element bindings, the collision rules, and `null` on every prop.
+ * `markerByClass` maps a class name to the label shown in front of its members'
+ * docs. `elementTypeByClass` maps a class name to the type a handler's
+ * `e.currentTarget` gets on that element; a class it doesn't list gets
+ * `HTMLElement`. `auro init` passes none, since its artifact imports no classes.
  *
  * The result still ends in the tool's module-scoped `declare namespace
  * svelteHTML` block ({@link MODULE_SCOPED_SVELTE_NAMESPACE}), which has no effect in a
@@ -555,6 +873,7 @@ export function buildSvelteTypes(
 export function renderSvelteElementTypes(
   manifest: Manifest,
   markerByClass: ReadonlyMap<string, string>,
+  elementTypeByClass: ReadonlyMap<string, string> = new Map(),
 ): string {
   const contents = withTempDir((outdir) => {
     generateSvelteTypes(withPropertyAliases(manifest), {
@@ -563,8 +882,8 @@ export function renderSvelteElementTypes(
       hideLogs: true,
       // Fold native DOM event handlers into the shared BaseEvents type; a CEM
       // only declares a component's own events, so without this native handlers
-      // are absent. addSvelte5EventHandlers derives the Svelte-5 property form.
-      globalEvents: NATIVE_DOM_EVENTS,
+      // are absent. All three Svelte forms are rendered here.
+      globalEvents: renderNativeEvents(),
       // No `componentTypePath`: inline the CEM's `type.text` (real unions) instead
       // of `Component['field']`, which resolves to `any` against the packages'
       // unresolvable class .d.ts. See the module header for the full rationale.
@@ -572,18 +891,36 @@ export function renderSvelteElementTypes(
     return readFileSync(join(outdir, SVELTE_TYPES_FILENAME), "utf-8");
   });
 
+  // Only component classes get a type; `BaseProps` matches the props-block
+  // pattern too and must be left alone.
+  const elementType = (className: string): string | undefined =>
+    markerByClass.has(className)
+      ? (elementTypeByClass.get(className) ?? "HTMLElement")
+      : undefined;
+  const elementTypeOf = (className: string): string =>
+    elementType(className) ?? "HTMLElement";
+
   // After the collision override: it extends the element mapping that
   // override writes.
   return adaptSvelteBaseProps(
     overrideCollidingBaseMembers(
       injectGlobalAttributes(
-        addSvelte5EventHandlers(
-          labelComponentMembers(normalizeEventTypes(contents), markerByClass),
+        parameterizeBaseEvents(
+          targetComponentEvents(
+            addSvelte5EventHandlers(
+              labelComponentMembers(
+                normalizeEventTypes(contents),
+                markerByClass,
+              ),
+            ),
+            elementType,
+          ),
         ),
         // Svelte's BaseProps lacks the lowercase `role` / `tabindex` HTML
         // globals too, so add them alongside the ARIA set.
         { svelteGlobals: true },
       ),
+      elementTypeOf,
     ),
   );
 }
