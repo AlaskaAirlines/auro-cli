@@ -61,6 +61,11 @@ export interface InstalledWithoutManifest {
   pkg: string;
   /** The installed version from its `package.json`; `""` when it declares none. */
   version: string;
+  /**
+   * True when a custom-elements.json *is* there but can't be read or parsed — a
+   * broken install to reinstall, not a release to update. Omitted otherwise.
+   */
+  unreadable?: true;
 }
 
 /**
@@ -77,6 +82,7 @@ export function withoutManifestFromOutcomes(
       found.push({
         pkg: outcome.target,
         version: outcome.installedWithoutManifest,
+        ...(outcome.manifestUnreadable ? { unreadable: true as const } : {}),
       });
     }
   }

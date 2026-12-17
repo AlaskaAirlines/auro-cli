@@ -117,7 +117,7 @@ test("with nothing installed, warns and writes no files", async (t) => {
   assert.match(stderr(), /No installed Auro components found/u);
   assert.doesNotMatch(
     stderr(),
-    /ship no custom-elements\.json/u,
+    /can't be grounded/u,
     "no pre-CEM banner when nothing is installed",
   );
 });
@@ -232,11 +232,43 @@ test("grounds CEM packages and warns about pre-CEM ones alongside them", async (
   assert.match(agents, /<myapp-button>/u, "the CEM package is still grounded");
   assert.doesNotMatch(agents, /auro-icon/u, "the pre-CEM package is not");
   const err = stderr();
+  assert.match(err, /1 installed Auro package\(s\) can't be grounded/u);
+  assert.match(err, /@aurodesignsystem\/auro-icon@8\.0\.0 can't be grounded/u);
+  assert.equal(stdout(), "", "stdout stays clean");
+});
+
+test("tells a package with a malformed custom-elements.json to reinstall, not update", async (t) => {
+  const cwd = await tempCwd(t);
+  await installLocalPackage(
+    cwd,
+    "@aurodesignsystem/auro-button",
+    "12.3.0",
+    null,
+    { rawManifest: "{ not json" },
+  );
+  t.mock.method(process, "cwd", () => cwd);
+  t.mock.method(process, "exit", () => {
+    throw new Error("should not exit when nothing can be grounded");
+  });
+  const stdout = captureWrite(t, process.stdout);
+  const stderr = captureWrite(t, process.stderr);
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("init must not hit the network");
+  });
+
+  await runInit({ offline: true });
+
+  const err = stderr();
+  assert.match(err, /No installed Auro components can be grounded/u);
   assert.match(
     err,
-    /1 installed Auro package\(s\) ship no custom-elements\.json/u,
+    /auro-button@12\.3\.0 can't be grounded; its\s+custom-elements\.json\s+can't be read or parsed, so reinstall it/u,
   );
-  assert.match(err, /@aurodesignsystem\/auro-icon@8\.0\.0 can't be grounded/u);
+  assert.doesNotMatch(
+    err,
+    /auro-button@12\.3\.0 can't be grounded until it's updated/u,
+    "a broken install isn't reported as a release with no CEM",
+  );
   assert.equal(stdout(), "", "stdout stays clean");
 });
 

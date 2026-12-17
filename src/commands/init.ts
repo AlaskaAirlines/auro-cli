@@ -536,8 +536,10 @@ function joinList(items: string[]): string {
  * ships no `custom-elements.json` — typically a release predating CEM publishing.
  * They are never grounded, so without this they would be silently skipped.
  * Legacy standalone form packages never got a release with one; they're told to
- * move to auro-formkit instead. Offline: the installed versions come from the
- * local detection pass. No-op when there are none.
+ * move to auro-formkit instead. A package whose custom-elements.json is there but
+ * can't be read or parsed is a broken install, so it's told to reinstall rather
+ * than update. Offline: the installed versions come from the local detection
+ * pass. No-op when there are none.
  */
 function reportWithoutManifest(packages: InstalledWithoutManifest[]): void {
   if (packages.length === 0) {
@@ -545,9 +547,12 @@ function reportWithoutManifest(packages: InstalledWithoutManifest[]): void {
   }
   console.error(
     renderWarningBanner(
-      `⚠  ${packages.length} installed Auro package(s) ship no custom-elements.json and can't be grounded`,
-      packages.map(({ pkg, version }) => {
+      `⚠  ${packages.length} installed Auro package(s) can't be grounded`,
+      packages.map(({ pkg, version, unreadable }) => {
         const name = version ? `${pkg}@${version}` : pkg;
+        if (unreadable) {
+          return `${name} can't be grounded; its custom-elements.json can't be read or parsed, so reinstall it.`;
+        }
         return isLegacyFormkitPackage(pkg)
           ? `${name} can't be grounded; it now lives in ${FORMKIT_PACKAGE}, so migrate to that instead.`
           : `${name} can't be grounded until it's updated to a release that ships a custom-elements.json.`;
@@ -584,7 +589,7 @@ export async function runInit(options: InitOptions): Promise<void> {
   if (components.length === 0) {
     spinner.warn(
       withoutManifest.length > 0
-        ? "No installed Auro components can be grounded; nothing to ground. Update or migrate the packages listed below and re-run `auro init`."
+        ? "No installed Auro components can be grounded; nothing to ground. Fix the packages listed below and re-run `auro init`."
         : "No installed Auro components found; nothing to ground. Install an Auro component package and re-run `auro init`.",
     );
     reportWithoutManifest(withoutManifest);
