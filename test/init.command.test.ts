@@ -115,6 +115,204 @@ test("with nothing installed, warns and writes no files", async (t) => {
     "no grounding file is written",
   );
   assert.match(stderr(), /No installed Auro components found/u);
+  assert.doesNotMatch(
+    stderr(),
+    /can't be grounded/u,
+    "no pre-CEM banner when nothing is installed",
+  );
+});
+
+test("when every installed package predates CEMs, explains why and writes no files", async (t) => {
+  const cwd = await tempCwd(t);
+  await installLocalPackage(
+    cwd,
+    "@aurodesignsystem/auro-button",
+    "10.4.0",
+    null,
+    { omitManifest: true },
+  );
+  await installLocalPackage(cwd, "@aurodesignsystem/auro-icon", "8.0.0", null, {
+    omitManifest: true,
+  });
+  t.mock.method(process, "cwd", () => cwd);
+  t.mock.method(process, "exit", () => {
+    throw new Error("should not exit when nothing can be grounded");
+  });
+  const stdout = captureWrite(t, process.stdout);
+  const stderr = captureWrite(t, process.stderr);
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("init must not hit the network");
+  });
+
+  await runInit({ offline: true });
+
+  await assert.rejects(
+    readOutput(cwd, "AGENTS.md"),
+    /ENOENT/u,
+    "no grounding file is written",
+  );
+  const err = stderr();
+  assert.doesNotMatch(
+    err,
+    /No installed Auro components found/u,
+    "doesn't claim nothing is installed",
+  );
+  assert.match(err, /No installed Auro components can be grounded/u);
+  assert.match(err, /@aurodesignsystem\/auro-button@10\.4\.0/u);
+  assert.match(err, /@aurodesignsystem\/auro-icon@8\.0\.0/u);
+  assert.match(
+    err,
+    /this\s+release\s+ships\s+no\s+custom-elements\.json\.\s+If\s+a\s+newer\s+release\s+ships\s+one,\s+update\s+to\s+it/u,
+  );
+  assert.doesNotMatch(
+    err,
+    /until it's updated/u,
+    "doesn't promise a release with a CEM exists (auro-tokenlist has none)",
+  );
+  assert.equal(stdout(), "", "stdout stays clean");
+});
+
+test("points a pre-CEM legacy form package at auro-formkit instead of an update", async (t) => {
+  const cwd = await tempCwd(t);
+  await writeFile(
+    path.join(cwd, "package.json"),
+    JSON.stringify({
+      name: "app",
+      dependencies: { "@aurodesignsystem/auro-input": "^3.0.0" },
+    }),
+  );
+  await installLocalPackage(
+    cwd,
+    "@aurodesignsystem/auro-input",
+    "3.2.0",
+    null,
+    { omitManifest: true },
+  );
+  t.mock.method(process, "cwd", () => cwd);
+  t.mock.method(process, "exit", () => {
+    throw new Error("should not exit when nothing can be grounded");
+  });
+  const stdout = captureWrite(t, process.stdout);
+  const stderr = captureWrite(t, process.stderr);
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("init must not hit the network");
+  });
+
+  await runInit({ offline: true });
+
+  const err = stderr();
+  assert.match(
+    err,
+    /auro-input@3\.2\.0 can't be grounded; it now lives in\s+@aurodesignsystem\/auro-formkit/u,
+  );
+  assert.doesNotMatch(
+    err,
+    /auro-input@3\.2\.0 can't be grounded:\s+this\s+release/u,
+    "a legacy standalone is told to migrate, not update",
+  );
+  assert.match(
+    err,
+    /legacy standalone package\(s\) can be migrated to @aurodesignsystem\/auro-formkit/u,
+    "the formkit migration is still offered when nothing else can be grounded",
+  );
+  assert.equal(stdout(), "", "stdout stays clean");
+});
+
+test("grounds CEM packages and warns about pre-CEM ones alongside them", async (t) => {
+  const cwd = await tempCwd(t);
+  await installRealPackage(cwd, "auro-button");
+  await installLocalPackage(cwd, "@aurodesignsystem/auro-icon", "8.0.0", null, {
+    omitManifest: true,
+  });
+  t.mock.method(process, "cwd", () => cwd);
+  t.mock.method(process, "exit", () => {
+    throw new Error("should not exit on success");
+  });
+  const stdout = captureWrite(t, process.stdout);
+  const stderr = captureWrite(t, process.stderr);
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("init must not hit the network");
+  });
+
+  await runInit({ prefix: "myapp-", offline: true });
+
+  const agents = await readOutput(cwd, "AGENTS.md");
+  assert.match(agents, /<myapp-button>/u, "the CEM package is still grounded");
+  assert.doesNotMatch(agents, /auro-icon/u, "the pre-CEM package is not");
+  const err = stderr();
+  assert.match(err, /1 installed Auro package\(s\) can't be grounded/u);
+  assert.match(err, /@aurodesignsystem\/auro-icon@8\.0\.0 can't be grounded/u);
+  assert.equal(stdout(), "", "stdout stays clean");
+});
+
+test("names a pre-CEM package without a version when its package.json declares none", async (t) => {
+  const cwd = await tempCwd(t);
+  const pkgDir = path.join(
+    cwd,
+    "node_modules",
+    "@aurodesignsystem",
+    "auro-icon",
+  );
+  await mkdir(pkgDir, { recursive: true });
+  await writeFile(
+    path.join(pkgDir, "package.json"),
+    JSON.stringify({ name: "@aurodesignsystem/auro-icon" }),
+  );
+  t.mock.method(process, "cwd", () => cwd);
+  t.mock.method(process, "exit", () => {
+    throw new Error("should not exit when nothing can be grounded");
+  });
+  const stdout = captureWrite(t, process.stdout);
+  const stderr = captureWrite(t, process.stderr);
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("init must not hit the network");
+  });
+
+  await runInit({ offline: true });
+
+  const err = stderr();
+  assert.match(
+    err,
+    /@aurodesignsystem\/auro-icon can't be grounded:\s+this\s+release/u,
+    "the bare package name, with no trailing @",
+  );
+  assert.doesNotMatch(err, /auro-icon@/u, "no empty version is printed");
+  assert.equal(stdout(), "", "stdout stays clean");
+});
+
+test("tells a package with a malformed custom-elements.json to reinstall, not update", async (t) => {
+  const cwd = await tempCwd(t);
+  await installLocalPackage(
+    cwd,
+    "@aurodesignsystem/auro-button",
+    "12.3.0",
+    null,
+    { rawManifest: "{ not json" },
+  );
+  t.mock.method(process, "cwd", () => cwd);
+  t.mock.method(process, "exit", () => {
+    throw new Error("should not exit when nothing can be grounded");
+  });
+  const stdout = captureWrite(t, process.stdout);
+  const stderr = captureWrite(t, process.stderr);
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("init must not hit the network");
+  });
+
+  await runInit({ offline: true });
+
+  const err = stderr();
+  assert.match(err, /No installed Auro components can be grounded/u);
+  assert.match(
+    err,
+    /auro-button@12\.3\.0 can't be grounded; its\s+custom-elements\.json\s+can't be read or parsed, so reinstall it/u,
+  );
+  assert.doesNotMatch(
+    err,
+    /auro-button@12\.3\.0 can't be grounded:\s+this\s+release/u,
+    "a broken install isn't reported as a release with no CEM",
+  );
+  assert.equal(stdout(), "", "stdout stays clean");
 });
 
 test("exits 1 when a default prefix is needed but the run is non-interactive", async (t) => {

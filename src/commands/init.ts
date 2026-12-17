@@ -77,7 +77,12 @@ import {
 } from "#init/registry.js";
 import { applyReset, planReset, type ResetPlan } from "#init/reset.js";
 import { type ResolvedComponent, resolveInstalled } from "#init/resolver.js";
+import {
+  FORMKIT_PACKAGE,
+  isLegacyFormkitPackage,
+} from "#static/formkitMigration.js";
 import { renderWarningBanner } from "#utils/banner.js";
+import type { InstalledWithoutManifest } from "#utils/detectInstalled.js";
 import { checkOutdated, renderOutdatedBanner } from "#utils/outdated.js";
 
 /** Options accepted by the `init` action. */
@@ -527,6 +532,38 @@ function joinList(items: string[]): string {
 }
 
 /**
+ * Warns on stderr, in a yellow banner, about installed Auro packages without a
+ * usable `custom-elements.json`, which would otherwise be skipped without a word.
+ * Each line says what to do: reinstall when the file is there but can't be read
+ * or parsed, migrate to auro-formkit for a legacy standalone form package, and
+ * otherwise update if a newer release ships one. Does nothing when `packages` is
+ * empty.
+ */
+function reportWithoutManifest(packages: InstalledWithoutManifest[]): void {
+  if (packages.length === 0) {
+    return;
+  }
+  console.error(
+    renderWarningBanner(
+      `⚠  ${packages.length} installed Auro package(s) can't be grounded`,
+      packages.map(({ pkg, version, unreadable }) => {
+        const name = version ? `${pkg}@${version}` : pkg;
+        if (unreadable) {
+          return `${name} can't be grounded; its custom-elements.json can't be read or parsed, so reinstall it.`;
+        }
+        return isLegacyFormkitPackage(pkg)
+          ? `${name} can't be grounded; it now lives in ${FORMKIT_PACKAGE}, so migrate to that instead.`
+          : // Don't promise an update: some packages (auro-tokenlist) ship no
+            // custom-elements.json even in their latest release, and init is
+            // offline so it can't check.
+            `${name} can't be grounded: this release ships no custom-elements.json. If a newer release ships one, update to it.`;
+      }),
+      "yellow",
+    ),
+  );
+}
+
+/**
  * Generate and write the grounding files for the installed Auro components. See
  * the module header for the detect → plan → generate → write pipeline. Exits
  * non-zero on a malformed config, an unresolvable prefix in a non-interactive
@@ -547,17 +584,27 @@ export async function runInit(options: InitOptions): Promise<void> {
   }
 
   const spinner = ora("Detecting installed Auro components...").start();
-  const { components, duplicates, unexported } = await resolveInstalled();
+  const { components, duplicates, unexported, withoutManifest } =
+    await resolveInstalled();
 
   if (components.length === 0) {
     spinner.warn(
-      "No installed Auro components found; nothing to ground. Install an Auro component package and re-run `auro init`.",
+      withoutManifest.length > 0
+        ? "No installed Auro components can be grounded; nothing to ground. See the packages listed below."
+        : "No installed Auro components found; nothing to ground. Install an Auro component package and re-run `auro init`.",
     );
+    reportWithoutManifest(withoutManifest);
+    // Legacy standalone form packages have moved to formkit; migrating is their
+    // fix, so offer it here too.
+    if (withoutManifest.some(({ pkg }) => isLegacyFormkitPackage(pkg))) {
+      await offerFormkitMigration(cwd, options);
+    }
     return;
   }
   spinner.succeed(
     `Detected ${components.length} installed component(s) to ground.`,
   );
+  reportWithoutManifest(withoutManifest);
 
   // Before grounding, offer to migrate any legacy standalone form package onto
   // auro-formkit. When a migration is applied, stop: the project must be

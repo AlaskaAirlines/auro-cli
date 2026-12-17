@@ -52,24 +52,93 @@ export function installedFromOutcomes(
 }
 
 /**
- * Detect which Auro component packages are installed in the current directory's
- * `node_modules`, capturing each one's installed version, manifest, and public
- * entry points (see {@link readPackageEntryPoints}). Local
- * reads only — never hits the network — so the result reflects exactly what the
- * project has installed (the version-pinned set `auro init` grounds against).
- * Defaults to the curated candidate list; pass an explicit set to scope the scan.
+ * A component package installed in `node_modules` without a usable
+ * `custom-elements.json`, so it can't be grounded. Usually it's a release that
+ * predates CEM publishing; when `unreadable` is set, the file is there but can't
+ * be read or parsed.
  */
-export async function detectInstalled(
+export interface InstalledWithoutManifest {
+  /** The installed npm package, such as `@aurodesignsystem/auro-button`. */
+  pkg: string;
+  /** The installed version from its `package.json`; `""` when it declares none. */
+  version: string;
+  /**
+   * True when a `custom-elements.json` *is* there but can't be read or parsed.
+   * That's a broken install to reinstall, not a release to update. Omitted
+   * otherwise.
+   */
+  unreadable?: true;
+}
+
+/**
+ * Picks the packages that are installed locally but have no usable manifest out
+ * of a set of offline manifest fetch outcomes, including ones whose manifest
+ * can't be read or parsed. It's pure and side-effect-free, and it's the
+ * counterpart of {@link installedFromOutcomes}, which never includes these.
+ */
+export function withoutManifestFromOutcomes(
+  outcomes: readonly ManifestFetchResult[],
+): InstalledWithoutManifest[] {
+  const found: InstalledWithoutManifest[] = [];
+  for (const outcome of outcomes) {
+    if (!outcome.manifest && outcome.installedWithoutManifest !== undefined) {
+      found.push({
+        pkg: outcome.target,
+        version: outcome.installedWithoutManifest,
+        ...(outcome.manifestUnreadable ? { unreadable: true as const } : {}),
+      });
+    }
+  }
+  return found;
+}
+
+/** The scanned packages that are installed, split by whether they can be grounded. */
+export interface Installation {
+  /** Installed with a manifest: the set `auro init` grounds against. */
+  installed: InstalledComponent[];
+  /**
+   * Installed without a usable manifest, either because the release ships none
+   * or because it can't be read or parsed, so these can't be grounded.
+   */
+  withoutManifest: InstalledWithoutManifest[];
+}
+
+/**
+ * Scans the current directory's `node_modules` for Auro component packages and
+ * classifies each as installed with a manifest, installed without one (with its
+ * version), or not installed (omitted). It only reads local files and never
+ * hits the network. Defaults to the curated candidate list; pass an explicit set
+ * to scope the scan.
+ */
+export async function detectInstallation(
   packages: readonly string[] = AURO_COMPONENT_PACKAGES,
-): Promise<InstalledComponent[]> {
+): Promise<Installation> {
   const outcomes = await Promise.all(
     packages.map((pkg) => fetchManifest(pkg, { allowNetwork: false })),
   );
   const modulesRoot = path.join(process.cwd(), "node_modules");
-  return installedFromOutcomes(outcomes).map((component) => ({
-    ...component,
-    entryPoints: readPackageEntryPoints(
-      path.join(modulesRoot, ...component.pkg.split("/")),
-    ),
-  }));
+  return {
+    installed: installedFromOutcomes(outcomes).map((component) => ({
+      ...component,
+      entryPoints: readPackageEntryPoints(
+        path.join(modulesRoot, ...component.pkg.split("/")),
+      ),
+    })),
+    withoutManifest: withoutManifestFromOutcomes(outcomes),
+  };
+}
+
+/**
+ * Detects which Auro component packages are installed in the current directory's
+ * `node_modules`, capturing each one's installed version, manifest, and public
+ * entry points (see {@link readPackageEntryPoints}). It scans the curated
+ * candidate list unless you pass an explicit set, and only reads local files, so
+ * the result reflects exactly what the project has installed (the version-pinned
+ * set `auro init` grounds against). Packages installed without a manifest are
+ * excluded; use {@link detectInstallation} to see them.
+ */
+export async function detectInstalled(
+  packages: readonly string[] = AURO_COMPONENT_PACKAGES,
+): Promise<InstalledComponent[]> {
+  return (await detectInstallation(packages)).installed;
 }

@@ -1084,6 +1084,35 @@ so later steps can compare against the originals.
    - **Expect:** `.gitignore` is unchanged, and no "git-ignored" banner names
      either file. `git check-ignore AGENTS.md CLAUDE.md` still lists both.
 
+#### M1-9 — Packages installed without a `custom-elements.json` (AB#1699931) — [Regression-covered; real install → Manual smoke]
+
+CEMs started at auro-button 12.3.0, auro-formkit 5.10.0 and auro-icon 9.2.1, so
+older releases ship none. Use a scratch project with no other Auro packages.
+
+1. **Only pre-CEM packages.** `npm install @aurodesignsystem/auro-button@10`, then
+   run `auro init --offline`.
+   - **Expect:** the spinner says
+     `No installed Auro components can be grounded; nothing to ground. See the packages listed below.`
+     (not "No installed Auro components found"). A yellow banner,
+     `⚠  1 installed Auro package(s) can't be grounded`, lists
+     `@aurodesignsystem/auro-button@10.x.x can't be grounded: this release ships no custom-elements.json. If a newer release ships one, update to it.`
+     No files are written, and `auro init --offline 2>/dev/null` prints nothing.
+2. **Alongside a groundable package.** Add `npm install @aurodesignsystem/auro-icon@latest`
+   and run `auro init --offline --prefix myapp-`.
+   - **Expect:** auro-icon is grounded as usual, and the same banner still lists
+     auro-button.
+3. **Legacy standalone form package.** In a fresh scratch project,
+   `npm install @aurodesignsystem/auro-input@3` and run `auro init` on a real TTY.
+   - **Expect:** the banner says auro-input `now lives in @aurodesignsystem/auro-formkit, so migrate to that instead`
+     (not "this release ships no custom-elements.json…"), and the formkit migration prompt from
+     **M1-5** follows. Answer **No**; nothing is edited.
+4. **Broken install.** Back in step 2's project, overwrite
+   `node_modules/@aurodesignsystem/auro-icon/custom-elements.json` with `{ not json`
+   and run `auro init --offline --prefix myapp-`.
+   - **Expect:** the banner lists auro-icon with
+     `its custom-elements.json can't be read or parsed, so reinstall it`, not
+     "this release ships no custom-elements.json". `npm install` restores it.
+
 ---
 
 ### Sign-off checklist (PT-M1 / AB#1628541)
@@ -1108,6 +1137,8 @@ so later steps can compare against the originals.
       imports + shared version
 - [ ] **M1-8** existing `CLAUDE.md` and `AGENTS.md` keep their content with an
       Auro section added, re-runs are stable, and `--reset` restores both exactly
+- [ ] **M1-9** pre-CEM packages are listed with their versions (update, migrate
+      or reinstall advice as appropriate) instead of being silently skipped
 - [ ] Environment (SHA, Node, OS, network) recorded for the run
 
 ---

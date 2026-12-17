@@ -281,12 +281,12 @@ Exit codes: `0` when the analysis ran, `1` with `--enforce` when the outcome is 
 
 Run in an app that uses Auro. It finds the Auro components installed in `node_modules` and writes files that tell AI assistants and editors how to use them, with the tag names your app actually registers.
 
-- `--prefix <prefix>`: tag prefix for components your app doesn't already register. For example, `--prefix myapp-` grounds `auro-button` as `<myapp-button>`.
-- `--non-interactive`: never prompt. Needs `--prefix` when a tag can't be worked out otherwise. Also on when stdin isn't a terminal or `CI` is set.
-- `--yes`: same as `--non-interactive`, and also fixes `.gitignore` without asking (see below).
-- `--offline`: skip the check for newer component releases, so the run makes no network calls.
-- `--vscode` / `--no-vscode`, `--jsx` / `--no-jsx`, `--svelte` / `--no-svelte`, `--css-snippets` / `--no-css-snippets`: turn an editor target on or off (default: detected, see below).
-- `--reset`: remove everything earlier `auro init` runs added (see below).
+- `--prefix <prefix>`: Sets the tag prefix for components your app doesn't already register. For example, `--prefix myapp-` grounds `auro-button` as `<myapp-button>`.
+- `--non-interactive`: Never prompts. It needs `--prefix` when a tag can't be worked out otherwise, and it's also on when stdin isn't a terminal or `CI` is set.
+- `--yes`: Works like `--non-interactive`, and also fixes `.gitignore` without asking (see below).
+- `--offline`: Skips the check for newer component releases, so the run makes no network calls.
+- `--vscode` / `--no-vscode`, `--jsx` / `--no-jsx`, `--svelte` / `--no-svelte`, `--css-snippets` / `--no-css-snippets`: Turns an editor target on or off. By default, each target is detected (see below).
+- `--reset`: Removes everything earlier `auro init` runs added (see below).
 
 ```bash
 auro init --prefix myapp-
@@ -313,13 +313,14 @@ auro init --prefix myapp-
 
 With either the JSX or the Svelte types on, `auro init` also writes `auro-types/auro-elements.d.ts`. It adds each tag to `HTMLElementTagNameMap`, so `document.querySelector("myapp-button")` returns an element typed as the component's class instead of a plain `Element`. The JSX types work in Solid 1.x and 2.0 with no further setup.
 
-The JSX and Svelte types type-check your use of Auro tags (unknown attributes, wrong values) once `auro-types/` is in your TypeScript program. With no `tsconfig.json` or `jsconfig.json`, or one that sets neither `include` nor `files`, it already is. Otherwise `auro init` adds `"auro-types"` to `include`. When the root `tsconfig.json` only references other configs, as in Vite's `react-ts` and `svelte-ts` templates, the entry goes into the referenced config that includes `src/` (`tsconfig.app.json`). The only change to the root is removing an `"auro-types"` entry an earlier `auro init` added there, because it breaks `tsc -b`. If `auro init` can't tell which config should carry the entry, or can't safely edit one, it doesn't add the entry anywhere and prints the line to add by hand. Existing `settings.json` and `tsconfig.json` files keep their comments and other settings.
+The JSX and Svelte types type-check your use of Auro tags (such as unknown attributes or wrong values) once `auro-types/` is in your TypeScript program. With no `tsconfig.json` or `jsconfig.json`, or one that sets neither `include` nor `files`, it already is. Otherwise `auro init` adds `"auro-types"` to `include`. When the root `tsconfig.json` only references other configs, as in Vite's `react-ts` and `svelte-ts` templates, the entry goes into the referenced config that includes `src/` (`tsconfig.app.json`). The only change to the root is removing an `"auro-types"` entry an earlier `auro init` added there, because it breaks `tsc -b`. If `auro init` can't tell which config should carry the entry, or can't safely edit one, it doesn't add the entry anywhere and prints the line to add by hand. Existing `settings.json` and `tsconfig.json` files keep their comments and other settings.
 
 **Other things it does.**
 
+- If an installed Auro package can't be grounded, a banner on stderr lists it with its version and what to do. The installed release may ship no `custom-elements.json` (if a newer release ships one, update to it), a standalone form package may have moved to `@aurodesignsystem/auro-formkit` (migrate), or its `custom-elements.json` may be damaged (reinstall).
 - If git would ignore a file it wrote, a banner lists the file. An interactive run offers to add `.gitignore` entries that keep it tracked; `--yes` adds them without asking. Otherwise it only warns.
 - If the app uses a standalone form package that now ships in `@aurodesignsystem/auro-formkit`, an interactive run offers to migrate it, which edits `package.json` and rewrites the imports. A non-interactive run only tells you. After migrating, run `npm install` and `auro init` again.
-- Any installed component that's behind its latest release is listed on stderr. `--offline` skips this check.
+- Any grounded component that's behind its latest release is listed on stderr. `--offline` skips this check.
 
 **Reset.** `auro init --reset` lists what it will remove, asks for confirmation (unless the run is non-interactive), and then removes the files above and the entries it added to `.vscode/settings.json` and the TypeScript configs. `AGENTS.md` and `CLAUDE.md` are deleted only when the Auro section is all that's in them; otherwise only the section comes out. It doesn't undo an `auro-formkit` migration; use git for that.
 
