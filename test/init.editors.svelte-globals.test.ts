@@ -358,11 +358,14 @@ const SVELTE_TOOL_OUTPUT = [
   "  /** The tool already emits this one. */",
   "  inert?: boolean;",
   "  children?: JSX.Element;",
+  "  class?: string;",
+  '  dir?: "ltr" | "rtl";',
   "  style?: JSX.CSSProperties;",
+  '  translate?: "yes" | "no";',
   "};",
-  "type BaseEvents = {};",
+  "type BaseEvents<T> = {};",
   "type CustomElements = {",
-  '  "x-y": Partial<Omit<XProps, keyof BaseProps> & BaseProps & Omit<BaseEvents, keyof XProps>>;',
+  '  "x-y": Partial<Omit<XProps, keyof BaseProps> & BaseProps & Omit<BaseEvents<HTMLElement>, keyof XProps>>;',
   "};",
   "",
 ].join("\n");
@@ -380,11 +383,20 @@ test("adaptSvelteBaseProps skips a global the tool already emits and keeps the r
   assert.match(added, /^\s+autofocus\?: boolean;/mu, "other globals are added");
   assert.match(
     result,
-    /Omit<AddedGlobals, keyof XProps> & Omit<BaseEvents, keyof XProps>/u,
+    /Omit<AddedGlobals, keyof XProps> & Omit<BaseEvents<HTMLElement>, keyof XProps>/u,
     "the element type maps AddedGlobals so the component wins",
   );
   assert.match(result, /style\?: string \| Record<string, any>;/u);
   assert.match(result, /children\?: any;/u);
+  // Widened to what Svelte's own HTMLAttributes accepts.
+  assert.match(result, /\n {2}class\?: ClassValue;/u);
+  assert.match(result, /^type ClassValue = ClassValue\[\] \| /mu);
+  assert.match(result, /dir\?: "ltr" \| "rtl" \| "auto";/u);
+  assert.match(result, /translate\?: "yes" \| "no" \| "";/u);
+  // Svelte-only globals and element bindings.
+  assert.match(added, /^\s+itemscope\?: boolean;/mu);
+  assert.match(added, /^\s+"bind:clientWidth"\?: number;/mu);
+  assert.match(added, /^\s+"bind:focused"\?: boolean;/mu);
   // Every element is mapped with Nullable, which also accepts null.
   assert.match(
     result,
@@ -418,6 +430,13 @@ test("adaptSvelteBaseProps fails loudly when the tool's output drifts", () => {
         SVELTE_TOOL_OUTPUT.replace("  children?: JSX.Element;\n", ""),
       ),
     /no longer emits the expected line `children\?: JSX\.Element;`/u,
+  );
+  assert.throws(
+    () =>
+      adaptSvelteBaseProps(
+        SVELTE_TOOL_OUTPUT.replace("  class?: string;\n", ""),
+      ),
+    /no longer emits the expected line `class\?: string;`/u,
   );
   assert.throws(
     () =>
@@ -467,7 +486,10 @@ test("an event type is the event itself only when it names a DOM event type", ()
   const contents = buildSvelteTypes([LOOKALIKE], tags).contents;
   assert.match(
     contents,
-    /"on:pick"\?: \(e: CustomEvent<PickEvent>\) => void;/u,
+    /"on:pick"\?: EventHandler<CustomEvent<PickEvent>, HTMLElement>;/u,
   );
-  assert.match(contents, /"on:real"\?: \(e: MouseEvent\) => void;/u);
+  assert.match(
+    contents,
+    /"on:real"\?: EventHandler<MouseEvent, HTMLElement>;/u,
+  );
 });

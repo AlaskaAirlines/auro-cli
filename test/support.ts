@@ -3,7 +3,16 @@
  * only picks up `*.test.ts`), so it can be imported freely.
  */
 
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -219,4 +228,53 @@ export function elementManifest(
       },
     ],
   };
+}
+
+/** This repo's `node_modules`, where the pinned `svelte` and `svelte-check` live. */
+const CLI_NODE_MODULES = fileURLToPath(
+  new URL("../node_modules", import.meta.url),
+);
+
+/** Links this repo's `svelte` into `cwd/node_modules` for {@link svelteCheckErrors}. */
+export async function linkSvelte(cwd: string): Promise<void> {
+  await mkdir(path.join(cwd, "node_modules"), { recursive: true });
+  // A junction, not a "dir" symlink, so Windows doesn't need admin rights.
+  await symlink(
+    path.join(CLI_NODE_MODULES, "svelte"),
+    path.join(cwd, "node_modules", "svelte"),
+    "junction",
+  );
+}
+
+/**
+ * Runs `svelte-check` over the Svelte components in `cwd/src` and returns each
+ * error as `<file>: <message>`. Unlike a plain `tsc` run, this merges the
+ * generated types with Svelte's own `svelteHTML` declarations, as a consumer's
+ * editor and CI do. `cwd` needs a `tsconfig.json` and `node_modules/svelte`
+ * ({@link linkSvelte}).
+ */
+export function svelteCheckErrors(cwd: string): string[] {
+  const result = spawnSync(
+    process.execPath,
+    [
+      path.join(CLI_NODE_MODULES, "svelte-check", "bin", "svelte-check"),
+      "--workspace",
+      cwd,
+      "--tsconfig",
+      "./tsconfig.json",
+      "--output",
+      "machine-verbose",
+    ],
+    { cwd, encoding: "utf-8" },
+  );
+  if (!result.stdout.includes("COMPLETED")) {
+    throw new Error(`svelte-check didn't finish:\n${result.stderr}`);
+  }
+  return result.stdout
+    .split("\n")
+    .map((line) => line.match(/^\d+ (\{.*\})$/)?.[1])
+    .filter((json): json is string => json !== undefined)
+    .map((json) => JSON.parse(json))
+    .filter((diagnostic) => diagnostic.type === "ERROR")
+    .map((diagnostic) => `${diagnostic.filename}: ${diagnostic.message}`);
 }

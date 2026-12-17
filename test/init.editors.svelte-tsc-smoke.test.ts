@@ -4,7 +4,7 @@
  * Sibling of the JSX smoke test: the Svelte `.d.ts` the CLI emits is only useful
  * if a real `tsc` accepts it. Unlike the JSX artifact it imports no package
  * classes (it inlines CEM `type.text`), so there is nothing to resolve — but it
- * DOES carry a hand-authored native-DOM-event block ({@link NATIVE_DOM_EVENTS} in
+ * DOES carry a generated native-DOM-event block ({@link SVELTE_NATIVE_EVENTS} in
  * svelteTypes.ts) whose lib.dom event types the byte-exact golden can't prove are
  * valid TypeScript. This compiles a freshly built artifact under the project's
  * own pinned `tsc`; a non-zero exit fails the test with the compiler's own
