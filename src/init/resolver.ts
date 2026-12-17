@@ -308,7 +308,7 @@ export function resolveComponents(
 }
 
 /**
- * Detect the installed Auro packages in the current project and normalize them
+ * Detects the installed Auro packages in the current project and normalizes them
  * into a {@link ResolveResult}, plus the packages installed without a usable
  * manifest (reported, never grounded). Delegates detection to
  * {@link detectInstallation} (local-only, version-pinned) and normalization to
