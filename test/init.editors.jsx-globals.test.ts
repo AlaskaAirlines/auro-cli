@@ -430,6 +430,7 @@ export const accepted = [
   <myapp-button onClick={(e: ReactMouseEvent) => void e.clientX} />,
   <myapp-button onClick={(e) => void e.clientX} />,
   <myapp-field onPointerDown={(e) => void e.pointerId} />,
+  <myapp-button onDoubleClick={(e) => void e.clientX} />,
   <myapp-field onInput={handler} />,
   <myapp-field onToggleCapture={handler} />,
   <myapp-field onToggleCapture={(e: SyntheticEvent) => void e.type} />,
@@ -445,6 +446,10 @@ export const rejected = [
   <myapp-field onLoad={handler} />,
   // @ts-expect-error nor onCancel
   <myapp-field onCancel={handler} />,
+  // @ts-expect-error React spells double-click onDoubleClick; onDblClick never runs
+  <myapp-button onDblClick={handler} />,
+  // @ts-expect-error there is no keypressed event
+  <myapp-button onKeyPressed={handler} />,
   // @ts-expect-error a handler for a different event type
   <myapp-button onClick={(e: ReactKeyboardEvent) => void e.key} />,
 ${change}];
@@ -619,8 +624,10 @@ test("React modules use React's own handler types; every other framework keeps t
   // Every other React handler is kept, not only those in the tool's BaseEvents list.
   assert.match(
     jsx,
-    /type EventsFrom<D> = 0 extends 1 & D \? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D \| UnfiredHandlers>;/u,
+    /type EventsFrom<D> = 0 extends 1 & D \? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D \| UnfiredHandlers \| NonReactHandlers>;/u,
   );
+  // React spells double-click onDoubleClick, so the Preact and Solid name stays out.
+  assert.match(jsx, /type NonReactHandlers = "onDblClick";/u);
   assert.match(
     jsx,
     /\/\/ @ts-ignore[^\n]*\ntype ReactAttributes = import\("react"\)\.DOMAttributes<HTMLElement>;/u,
