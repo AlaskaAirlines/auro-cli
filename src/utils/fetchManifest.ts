@@ -34,7 +34,7 @@ export interface ManifestFetchResult {
   installedWithoutManifest?: string;
   /**
    * Set alongside {@link installedWithoutManifest} when the package's
-   * custom-elements.json *exists* but couldn't be read or parsed (a corrupt or
+   * `custom-elements.json` *exists* but couldn't be read or parsed (a corrupt or
    * partial install), so callers don't mistake it for a release with no CEM.
    */
   manifestUnreadable?: true;
@@ -47,10 +47,9 @@ export interface ManifestFetchResult {
 /** Options controlling how a manifest is resolved. */
 export interface FetchManifestOptions {
   /**
-   * Read an installed copy from the current directory's `node_modules` before
-   * falling back to unpkg. Defaults to true. Only applies when `target` has no
-   * explicit version/tag. An explicit ref means "exactly this version", which
-   * the local install may not match.
+   * Reads an installed copy from the current directory's `node_modules` before
+   * falling back to unpkg. Applies only when `target` has no explicit version or
+   * tag, which the local install may not match. Defaults to true.
    */
   preferLocal?: boolean;
   /**
@@ -61,8 +60,8 @@ export interface FetchManifestOptions {
 }
 
 /**
- * Split a target into its package name and optional version/tag. The scope's
- * leading `@` (`@scope/name`) is not a separator; only a later `@` is:
+ * Splits a target into its package name and optional version/tag. The scope's
+ * leading `@` (`@scope/name`) isn't a separator; only a later `@` is:
  * `@aurodesignsystem/auro-button@3.0.0` → `{ pkg, ref: "3.0.0" }`.
  */
 function parseTarget(target: string): { pkg: string; ref?: string } {
@@ -74,8 +73,8 @@ function parseTarget(target: string): { pkg: string; ref?: string } {
 }
 
 /**
- * Whether `child` resolves to `parent` itself or a path nested inside it. Used
- * to keep local reads confined to the intended directory.
+ * Checks whether `child` resolves to `parent` itself or a path nested inside
+ * it, which keeps local reads confined to the intended directory.
  */
 function isInside(parent: string, child: string): boolean {
   const rel = path.relative(parent, child);
@@ -84,7 +83,7 @@ function isInside(parent: string, child: string): boolean {
 
 /** What a local `node_modules` read found for a package. */
 type LocalRead =
-  /** Not installed (or its package.json is unreadable). */
+  /** Not installed (or its `package.json` is unreadable). */
   | { kind: "missing" }
   /** Installed, but ships no manifest file. */
   | { kind: "no-manifest"; version?: string }
@@ -94,11 +93,13 @@ type LocalRead =
   | { kind: "manifest"; result: ManifestFetchResult };
 
 /**
- * Attempt to read an installed package's manifest from the current directory's
- * `node_modules`, distinguishing a package that isn't installed from one that is
- * installed but ships no manifest (so the caller can fall back to unpkg, or
- * report the installed-but-ungroundable version). The manifest path honors the
- * package's `customElements` field, defaulting to `custom-elements.json`.
+ * Reads an installed package's manifest from the current directory's
+ * `node_modules`. It tells apart a package that isn't installed, one installed
+ * with no manifest file, one whose manifest can't be read or parsed, and one
+ * with a usable manifest, so the caller can fall back to unpkg or report the
+ * installed version. The manifest path comes from the package's
+ * `customElements` field when that points inside the package, and is
+ * `custom-elements.json` otherwise.
  */
 async function readLocalManifest(pkg: string): Promise<LocalRead> {
   const modulesRoot = path.join(process.cwd(), "node_modules");
@@ -154,12 +155,12 @@ async function readLocalManifest(pkg: string): Promise<LocalRead> {
 }
 
 /**
- * Resolve a package's Custom Elements Manifest (`custom-elements.json`),
+ * Resolves a package's Custom Elements Manifest (`custom-elements.json`),
  * preferring a copy installed in the current directory's `node_modules` (so the
  * API shown matches the version the user actually has) and falling back to
- * unpkg for anything not installed. Never throws: failures are returned as a
- * result so callers can distinguish a genuine absence (404) from a transient
- * error. `target` may be a bare package name (`@aurodesignsystem/auro-button`)
+ * unpkg when there's no usable installed copy. Never throws: failures are
+ * returned as a result so callers can distinguish a genuine absence (404) from a
+ * transient error. `target` may be a bare package name (`@aurodesignsystem/auro-button`)
  * or include a dist-tag or version (`@aurodesignsystem/auro-button@latest`).
  */
 export async function fetchManifest(

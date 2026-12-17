@@ -532,14 +532,12 @@ function joinList(items: string[]): string {
 }
 
 /**
- * Warn (yellow banner, stderr) about Auro packages installed without a usable
- * `custom-elements.json`, typically a release predating CEM publishing.
- * They are never grounded, so without this they would be silently skipped.
- * Legacy standalone form packages have moved to auro-formkit, so they're told to
- * migrate there instead of updating. A package whose custom-elements.json is there but
- * can't be read or parsed is a broken install, so it's told to reinstall rather
- * than update. Offline: the installed versions come from the local detection
- * pass. No-op when there are none.
+ * Warns on stderr, in a yellow banner, about installed Auro packages without a
+ * usable `custom-elements.json`, which would otherwise be skipped without a word.
+ * Each line says what to do: reinstall when the file is there but can't be read
+ * or parsed, migrate to auro-formkit for a legacy standalone form package, and
+ * otherwise update if a newer release ships one. Does nothing when `packages` is
+ * empty.
  */
 function reportWithoutManifest(packages: InstalledWithoutManifest[]): void {
   if (packages.length === 0) {
