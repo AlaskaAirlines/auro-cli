@@ -1095,7 +1095,7 @@ older releases ship none. Use a scratch project with no other Auro packages.
      `No installed Auro components can be grounded; nothing to ground. Fix the packages listed below…`
      (not "No installed Auro components found"). A yellow banner,
      `⚠  1 installed Auro package(s) can't be grounded`, lists
-     `@aurodesignsystem/auro-button@10.x.x can't be grounded until it's updated to a release that ships a custom-elements.json.`
+     `@aurodesignsystem/auro-button@10.x.x can't be grounded: this release ships no custom-elements.json. If a newer release ships one, update to it.`
      No files are written, and `auro init --offline 2>/dev/null` prints nothing.
 2. **Alongside a groundable package.** Add `npm install @aurodesignsystem/auro-icon@latest`
    and run `auro init --offline --prefix myapp-`.
@@ -1104,14 +1104,14 @@ older releases ship none. Use a scratch project with no other Auro packages.
 3. **Legacy standalone form package.** In a fresh scratch project,
    `npm install @aurodesignsystem/auro-input@3` and run `auro init` on a real TTY.
    - **Expect:** the banner says auro-input `now lives in @aurodesignsystem/auro-formkit, so migrate to that instead`
-     (not "updated to a release…"), and the formkit migration prompt from
+     (not "this release ships no custom-elements.json…"), and the formkit migration prompt from
      **M1-5** follows. Answer **No**; nothing is edited.
 4. **Broken install.** Back in step 2's project, overwrite
    `node_modules/@aurodesignsystem/auro-icon/custom-elements.json` with `{ not json`
    and run `auro init --offline --prefix myapp-`.
    - **Expect:** the banner lists auro-icon with
      `its custom-elements.json can't be read or parsed, so reinstall it`, not
-     "updated to a release". `npm install` restores it.
+     "this release ships no custom-elements.json". `npm install` restores it.
 
 ---
 
