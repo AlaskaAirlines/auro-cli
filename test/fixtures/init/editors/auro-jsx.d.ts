@@ -37,6 +37,73 @@ export type ScopedElements<
 type Loose<T> = { [K in keyof T]?: T[K] | null | undefined };
 
 /**
+ * `true` when `T` is `any`, as a framework's types are where the framework
+ * isn't installed.
+ */
+type Unresolved<T> = [T] extends [{ "auro:unresolved": true }] ? true : false;
+
+/**
+ * Preact's global attributes and handlers for an element of class `T`.
+ */
+// @ts-ignore -- Preact's types exist only in a Preact project
+type PreactAttributes<T> = import("preact").HTMLAttributes<T>;
+
+/**
+ * Solid 2.0's global attributes and handlers for an element of class `T`.
+ */
+// @ts-ignore -- Solid 2.0's types exist only in a Solid 2.0 project
+type Solid2Attributes<T> = import("@solidjs/web").JSX.HTMLAttributes<T>;
+
+/**
+ * Solid 1.x's global attributes and handlers for an element of class `T`.
+ */
+// @ts-ignore -- Solid 1.x's types exist only in a Solid 1.x project
+type Solid1Attributes<T> = import("solid-js").JSX.HTMLAttributes<T>;
+
+/**
+ * Solid's global attributes and handlers for an element of class `T`, from
+ * whichever Solid is installed.
+ */
+type SolidAttributes<T> = Unresolved<Solid2Attributes<T>> extends true ? Solid1Attributes<T> : Solid2Attributes<T>;
+
+/**
+ * The framework attribute types an element map can merge, by name.
+ */
+interface FrameworkAttributes<T> {
+  none: any;
+  preact: PreactAttributes<T>;
+}
+
+/**
+ * Preact's signal of a `T`, which Preact passes to an element as its value.
+ */
+// @ts-ignore -- Preact's types exist only in a Preact project
+type PreactSignal<T> = import("preact").SignalLike<T>;
+
+/**
+ * A prop value of type `T` as framework `F` accepts it on its own elements:
+ * `T` or a signal of `T` in Preact, `T` elsewhere.
+ */
+type FrameworkValue<T, F> = F extends "preact" ? Unresolved<PreactSignal<T>> extends true ? T : T | PreactSignal<T> : T;
+
+/**
+ * Element props `P` merged with a framework's attributes `A`. A component prop
+ * other than a handler takes framework `F`'s value forms; a name the component
+ * declares itself (`Own`) keeps the component's value type. Any other handler
+ * both declare takes the framework's type, and any other prop both declare takes
+ * either type.
+ */
+type WithAttributes<P, A, Own, F = "none"> = Unresolved<A> extends true ? P : {
+  [K in keyof P as K extends keyof A ? never : K]: K extends `on${string}` ? P[K] : FrameworkValue<P[K], F>;
+} & Omit<A, keyof P> & {
+  [K in keyof Pick<P, Extract<keyof P, keyof A>>]?: K extends keyof Own
+    ? K extends `on${string}` ? P[K] : FrameworkValue<P[K], F>
+    : K extends `on${string}`
+      ? A[K & keyof A]
+      : Exclude<P[K], (...args: any[]) => any> | A[K & keyof A];
+};
+
+/**
  * Handlers React declares but never calls on a custom element: it listens for
  * these events only on the built-in elements that fire them (`<details>`,
  * `<dialog>`, `<img>`, `<video>`, form controls). Their `Capture` forms do
@@ -57,7 +124,7 @@ type React18UnfiredHandlers<D> = "onToggle" extends keyof D ? never : "onChange"
  * The `on*` handler names `D` declares, except `UnfiredHandlers` and
  * `React18UnfiredHandlers<D>`; none when `D` is `any`.
  */
-type HandlersOf<D> = 0 extends 1 & D ? never : Exclude<Extract<keyof D, `on${string}`>, UnfiredHandlers | React18UnfiredHandlers<D>>;
+type HandlersOf<D> = Unresolved<D> extends true ? never : Exclude<Extract<keyof D, `on${string}`>, UnfiredHandlers | React18UnfiredHandlers<D>>;
 
 /**
  * The `Capture` forms of `UnfiredHandlers`, which React calls on a custom element
@@ -80,7 +147,7 @@ type NonReactHandlers = "onDblClick" | "onFocusIn" | "onFocusOut";
  * `D` does not declare, and the `BaseEvents` handlers `D` does not declare,
  * except `NonReactHandlers`; just `BaseEvents` when `D` is `any`.
  */
-type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D | UnfiredHandlers | NonReactHandlers>;
+type EventsFrom<D> = Unresolved<D> extends true ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D | UnfiredHandlers | NonReactHandlers>;
 
 /**
  * The element map with `D`'s handlers. A component's own event props
@@ -213,7 +280,7 @@ type BaseProps<T> = {
   /** Takes an object where the key is the class name(s) and the value is a boolean expression. When true, the class is applied, and when false, it is removed. */
   classList?: Record<string, boolean | undefined>;
   /** Specifies the text direction of the element. */
-  dir?: "ltr" | "rtl";
+  dir?: "ltr" | "rtl" | "auto";
   /** Contains a space-separated list of the part names of the element that should be exposed on the host element. */
   exportparts?: string;
   /** For <label> and <output>, lets you associate the label with some control. */
@@ -501,7 +568,7 @@ export type AuroInputSolidJsProps = {
   textContent?: string | number;
 }
 
-  export type CustomElementsOf<E> = {
+  export type CustomElementsOf<E, F extends keyof FrameworkAttributes<HTMLElement> = "none"> = {
 
 
   /**
@@ -537,7 +604,7 @@ export type AuroInputSolidJsProps = {
  * - `loader`: The loading indicator.
  * - `text`: The button label text.
   */
-    "myapp-button": Loose<Omit<AuroButtonProps, keyof BaseProps<AuroButton>> & BaseProps<AuroButton> & Omit<AddedGlobals, keyof AuroButtonProps> & E>;
+    "myapp-button": WithAttributes<Loose<Omit<AuroButtonProps, keyof BaseProps<AuroButton>> & BaseProps<AuroButton> & Omit<AddedGlobals, keyof AuroButtonProps> & E>, FrameworkAttributes<AuroButton>[F], Omit<AuroButtonProps, keyof BaseProps<AuroButton>>, F>;
 
 
   /**
@@ -555,10 +622,15 @@ export type AuroInputSolidJsProps = {
  * 
  * - `label`: The field label.
   */
-    "legacy-input": Loose<Omit<AuroInputProps, keyof BaseProps<AuroInput>> & BaseProps<AuroInput> & Omit<AddedGlobals, keyof AuroInputProps> & E>;
+    "legacy-input": WithAttributes<Loose<Omit<AuroInputProps, keyof BaseProps<AuroInput>> & BaseProps<AuroInput> & Omit<AddedGlobals, keyof AuroInputProps> & E>, FrameworkAttributes<AuroInput>[F], Omit<AuroInputProps, keyof BaseProps<AuroInput>>, F>;
   }
 
 export type CustomElements = CustomElementsOf<BaseEvents>;
+
+/**
+ * The element map for Preact, with Preact's own attribute and handler types.
+ */
+export type CustomElementsPreact = CustomElementsOf<BaseEvents, "preact">;
 
 export type CustomElementsSolidJs = {
 
@@ -596,7 +668,7 @@ export type CustomElementsSolidJs = {
  * - `loader`: The loading indicator.
  * - `text`: The button label text.
   */
-    "myapp-button": Loose<Omit<AuroButtonProps & AuroButtonSolidJsProps, keyof BaseProps<AuroButton>> & BaseProps<AuroButton> & Omit<AddedGlobals, keyof (AuroButtonProps & AuroButtonSolidJsProps)> & BaseEvents>;
+    "myapp-button": WithAttributes<Loose<Omit<AuroButtonProps & AuroButtonSolidJsProps, keyof BaseProps<AuroButton>> & BaseProps<AuroButton> & Omit<AddedGlobals, keyof (AuroButtonProps & AuroButtonSolidJsProps)> & BaseEvents>, SolidAttributes<AuroButton>, Omit<AuroButtonProps & AuroButtonSolidJsProps, keyof BaseProps<AuroButton>>>;
 
 
   /**
@@ -614,7 +686,7 @@ export type CustomElementsSolidJs = {
  * 
  * - `label`: The field label.
   */
-    "legacy-input": Loose<Omit<AuroInputProps & AuroInputSolidJsProps, keyof BaseProps<AuroInput>> & BaseProps<AuroInput> & Omit<AddedGlobals, keyof (AuroInputProps & AuroInputSolidJsProps)> & BaseEvents>;
+    "legacy-input": WithAttributes<Loose<Omit<AuroInputProps & AuroInputSolidJsProps, keyof BaseProps<AuroInput>> & BaseProps<AuroInput> & Omit<AddedGlobals, keyof (AuroInputProps & AuroInputSolidJsProps)> & BaseEvents>, SolidAttributes<AuroInput>, Omit<AuroInputProps & AuroInputSolidJsProps, keyof BaseProps<AuroInput>>>;
   }
 
 export type CustomCssProperties = {
@@ -648,7 +720,7 @@ declare module 'react/jsx-dev-runtime' {
 
 declare module 'preact' {
   namespace JSX {
-    interface IntrinsicElements extends CustomElements {}
+    interface IntrinsicElements extends CustomElementsPreact {}
   }
   export interface CSSProperties extends CustomCssProperties {}
 }

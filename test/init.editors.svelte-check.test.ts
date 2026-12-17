@@ -22,6 +22,7 @@ import {
   SVELTE_EVENTS_WITHOUT_CAPTURE,
   SVELTE_NATIVE_EVENTS,
 } from "../src/init/editors/svelteTypes.ts";
+import type { ResolvedComponent } from "../src/init/resolver.ts";
 import { COMPONENTS, RESOLVED_TAGS } from "./support.editors.ts";
 import { linkSvelte, svelteCheckErrors, tempCwd } from "./support.ts";
 
@@ -198,9 +199,18 @@ const MARKUP = {
   ].join("\n"),
 };
 
-test("svelte-check accepts Svelte's handler, attribute, and binding forms on an Auro element", async (t) => {
+/**
+ * Runs `svelte-check` over `markup` (Svelte files by name) against the `auro
+ * init` artifact for `components`, and returns its errors.
+ */
+async function checkMarkup(
+  t: Parameters<typeof tempCwd>[0],
+  components: readonly ResolvedComponent[],
+  tags: ReadonlyMap<string, string>,
+  markup: Readonly<Record<string, string>>,
+): Promise<string[]> {
   const cwd = await tempCwd(t);
-  const artifact = buildSvelteTypes(COMPONENTS, RESOLVED_TAGS);
+  const artifact = buildSvelteTypes(components, tags);
   await mkdir(path.join(cwd, path.dirname(artifact.filename)), {
     recursive: true,
   });
@@ -222,11 +232,14 @@ test("svelte-check accepts Svelte's handler, attribute, and binding forms on an 
     }),
   );
   await mkdir(path.join(cwd, "src"), { recursive: true });
-  for (const [name, source] of Object.entries(MARKUP)) {
+  for (const [name, source] of Object.entries(markup)) {
     await writeFile(path.join(cwd, "src", name), source);
   }
+  return svelteCheckErrors(cwd);
+}
 
-  const errors = svelteCheckErrors(cwd);
+test("svelte-check accepts Svelte's handler, attribute, and binding forms on an Auro element", async (t) => {
+  const errors = await checkMarkup(t, COMPONENTS, RESOLVED_TAGS, MARKUP);
   const bad = (pattern: RegExp): boolean =>
     errors.some(
       (error) => /^src[\\/]Bad\.svelte: /u.test(error) && pattern.test(error),
@@ -244,4 +257,105 @@ test("svelte-check accepts Svelte's handler, attribute, and binding forms on an 
   assert.ok(bad(/'button' does not exist on type 'KeyboardEvent/u));
   assert.ok(bad(/"sometimes"/u));
   assert.equal(errors.length, 5, errors.join("\n"));
+});
+
+/**
+ * A field whose own types overlap Svelte's globals, as the real formkit
+ * components' do: auro-input declares `autocorrect` as `"on" | "off"`, narrower
+ * than Svelte's `"on" | "off" | ""`, and auro-form's `submit` event is a
+ * `CustomEvent`, not the native `SubmitEvent`.
+ */
+const FIELD: ResolvedComponent = {
+  pkg: "@aurodesignsystem/auro-field",
+  version: "1.0.0",
+  tagName: "auro-field",
+  importPath: "@aurodesignsystem/auro-field",
+  isMonorepo: false,
+  declaration: {
+    kind: "class",
+    name: "AuroField",
+    tagName: "auro-field",
+    customElement: true,
+    description: "A field whose own types overlap Svelte's globals.",
+    superclass: { name: "LitElement" },
+    attributes: [
+      {
+        name: "autocorrect",
+        fieldName: "autocorrect",
+        description:
+          "Sets whether Safari on iOS corrects words as the user types.",
+        type: { text: '"on" | "off"' },
+      },
+    ],
+    slots: [],
+    events: [
+      {
+        name: "submit",
+        description: "Fires with the field's value.",
+        type: { text: "CustomEvent<{ value: string }>" },
+      },
+    ],
+  },
+};
+
+test("a component's own type wins over Svelte's global of the same name, so a spread of it fails", async (t) => {
+  const spread = (omit: string): string =>
+    [
+      '<script lang="ts">',
+      '  import type { HTMLAttributes } from "svelte/elements";',
+      `  let { ${omit}, ...rest }: HTMLAttributes<HTMLElement> = $props();`,
+      "</script>",
+      "",
+      "<myapp-field {...rest}></myapp-field>",
+      "",
+    ].join("\n");
+  const errors = await checkMarkup(
+    t,
+    [FIELD],
+    new Map([["auro-field", "myapp-field"]]),
+    {
+      // Without the colliding names, the spread is accepted, and each name takes
+      // the component's own type.
+      "Good.svelte": [
+        '<script lang="ts">',
+        '  import type { HTMLAttributes } from "svelte/elements";',
+        '  let { autocorrect: _a, onsubmit: _s, "on:submit": _d, ...rest }: HTMLAttributes<HTMLElement> = $props();',
+        "</script>",
+        "",
+        "<myapp-field {...rest}></myapp-field>",
+        '<myapp-field autocorrect="off" onsubmit={(e) => e.detail.value}></myapp-field>',
+        "",
+      ].join("\n"),
+      // Svelte doesn't allow `on:` and `onsubmit` syntax in one component.
+      "GoodLegacy.svelte": [
+        '<script lang="ts"></script>',
+        "",
+        "<myapp-field on:submit={(e) => e.detail.value}></myapp-field>",
+        "",
+      ].join("\n"),
+      // Svelte's `autocorrect` allows "", which the component's type doesn't.
+      "SpreadAutocorrect.svelte": spread('onsubmit: _s, "on:submit": _d'),
+      // Svelte types `onsubmit` and `on:submit` with a SubmitEvent handler, but
+      // the component fires a CustomEvent, which has no `submitter`. These errors
+      // are correct.
+      "SpreadSubmit.svelte": spread('autocorrect: _a, "on:submit": _d'),
+      "SpreadSubmitDirective.svelte": spread("autocorrect: _a, onsubmit: _s"),
+    },
+  );
+  const file = (name: string): string[] =>
+    errors.filter((error) =>
+      new RegExp(`^src[\\\\/]${name}\\.svelte: `, "u").test(error),
+    );
+
+  assert.deepEqual(file("Good"), []);
+  assert.deepEqual(file("GoodLegacy"), []);
+  for (const [name, member] of [
+    ["SpreadAutocorrect", /property '"?autocorrect"?' are incompatible/u],
+    ["SpreadSubmit", /property '"?onsubmit"?' are incompatible/u],
+    ["SpreadSubmitDirective", /property '"on:submit"' are incompatible/u],
+  ] as const) {
+    assert.equal(file(name).length, 1, errors.join("\n"));
+    assert.match(file(name)[0], member);
+  }
+  assert.equal(errors.length, 3, errors.join("\n"));
 });
