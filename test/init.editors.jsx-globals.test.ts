@@ -556,13 +556,16 @@ test("the component build still works for a package whose custom elements have n
 
 test("adaptJsxBaseProps lets a global win a name collision with a component prop", () => {
   const jsx = buildJsxTypes([BUTTON], RESOLVED_TAGS).contents;
+  // Each element also merges a framework's own attributes: the one the map's
+  // type parameter names, and Solid's in the Solid map, except the names the
+  // component declares outside BaseProps.
   assert.match(
     jsx,
-    /"myapp-button": Loose<Omit<AuroButtonProps, keyof BaseProps<AuroButton>> & BaseProps<AuroButton> & Omit<AddedGlobals, keyof AuroButtonProps> & E>;/u,
+    /"myapp-button": WithAttributes<Loose<Omit<AuroButtonProps, keyof BaseProps<AuroButton>> & BaseProps<AuroButton> & Omit<AddedGlobals, keyof AuroButtonProps> & E>, FrameworkAttributes<AuroButton>\[F\], Omit<AuroButtonProps, keyof BaseProps<AuroButton>>, F>;/u,
   );
   assert.match(
     jsx,
-    /"myapp-button": Loose<Omit<AuroButtonProps & AuroButtonSolidJsProps, keyof BaseProps<AuroButton>> & BaseProps<AuroButton> & Omit<AddedGlobals, keyof \(AuroButtonProps & AuroButtonSolidJsProps\)> & BaseEvents>;/u,
+    /"myapp-button": WithAttributes<Loose<Omit<AuroButtonProps & AuroButtonSolidJsProps, keyof BaseProps<AuroButton>> & BaseProps<AuroButton> & Omit<AddedGlobals, keyof \(AuroButtonProps & AuroButtonSolidJsProps\)> & BaseEvents>, SolidAttributes<AuroButton>, Omit<AuroButtonProps & AuroButtonSolidJsProps, keyof BaseProps<AuroButton>>>;/u,
   );
 });
 
@@ -589,11 +592,15 @@ test("auro init and the component build emit the same React-compatible ref type"
   assert.equal(refLine(build), refLine(init));
 });
 
-test("React modules use React's own handler types; every other framework keeps the native ones", () => {
+test("React and Preact modules use their own handler types; every other framework keeps the native ones", () => {
   const jsx = buildJsxTypes([BUTTON], RESOLVED_TAGS).contents;
 
-  // The element map is generic over its event types; the default is the native set.
-  assert.match(jsx, /export type CustomElementsOf<E> = \{/u);
+  // The element map is generic over its event types and the framework whose
+  // attributes it merges; the default is the native set and none.
+  assert.match(
+    jsx,
+    /export type CustomElementsOf<E, F extends keyof FrameworkAttributes<HTMLElement> = "none"> = \{/u,
+  );
   assert.match(
     jsx,
     /export type CustomElements = CustomElementsOf<BaseEvents>;/u,
@@ -614,10 +621,15 @@ test("React modules use React's own handler types; every other framework keeps t
   for (const name of ["onScroll", "onScrollEnd", "onClick"]) {
     assert.ok(!unfired?.includes(`"${name}"`), `${name} fires`);
   }
-  // Native handlers when the framework's attributes are unavailable (any).
+  // Native handlers when the framework's attributes are unavailable (any, or an
+  // unresolved import, which `0 extends 1 & D` doesn't detect).
   assert.match(
     jsx,
-    /type HandlersOf<D> = 0 extends 1 & D \? never : Exclude<Extract<keyof D, `on\$\{string\}`>, UnfiredHandlers \| React18UnfiredHandlers<D>>;/u,
+    /type Unresolved<T> = \[T\] extends \[\{ "auro:unresolved": true \}\] \? true : false;/u,
+  );
+  assert.match(
+    jsx,
+    /type HandlersOf<D> = Unresolved<D> extends true \? never : Exclude<Extract<keyof D, `on\$\{string\}`>, UnfiredHandlers \| React18UnfiredHandlers<D>>;/u,
   );
   // React 18 (no onToggle in DOMAttributes) never calls onChange on a custom element.
   assert.match(
@@ -632,7 +644,7 @@ test("React modules use React's own handler types; every other framework keeps t
   // Every other React handler is kept, not only those in the tool's BaseEvents list.
   assert.match(
     jsx,
-    /type EventsFrom<D> = 0 extends 1 & D \? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D \| UnfiredHandlers \| NonReactHandlers>;/u,
+    /type EventsFrom<D> = Unresolved<D> extends true \? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D \| UnfiredHandlers \| NonReactHandlers>;/u,
   );
   // React spells double-click onDoubleClick, so the Preact and Solid name stays out.
   assert.match(
@@ -673,9 +685,22 @@ test("React modules use React's own handler types; every other framework keeps t
     );
   }
 
-  // Preact, Qwik, Stencil, Hono, React Native and Solid are untouched.
+  // Preact merges its own attributes, behind the same ignore directive.
+  assert.match(
+    jsx,
+    /declare module 'preact' \{\n\s*namespace JSX \{\n\s*interface IntrinsicElements extends CustomElementsPreact \{\}/u,
+  );
+  assert.match(
+    jsx,
+    /export type CustomElementsPreact = CustomElementsOf<BaseEvents, "preact">;/u,
+  );
+  assert.match(
+    jsx,
+    /\/\/ @ts-ignore[^\n]*\ntype PreactAttributes<T> = import\("preact"\)\.HTMLAttributes<T>;/u,
+  );
+
+  // Qwik, Stencil, Hono and React Native are untouched.
   for (const mod of [
-    "preact",
     "@builder.io/qwik",
     "@stencil/core",
     "hono/jsx",

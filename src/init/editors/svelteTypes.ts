@@ -562,13 +562,16 @@ const COMPONENT_EVENT_HANDLER =
   /^([ \t]*"on:?[^"]+"\?: )\(\s*e: ((?:(?!\n[ \t]*["/])[\s\S])*?),?\s*\) => void;$/gmu;
 
 /**
- * Type each component event handler as {@link EVENT_HANDLER_TYPE} on its
+ * Types each component event handler as {@link EVENT_HANDLER_TYPE} on its
  * element, as the native handlers are, so `e.currentTarget` is the element in
- * component events too. This also lets a wrapper spread Svelte's
- * `HTMLAttributes` onto a component that declares a native-named event (the
- * formkit `input`, `change`, `submit`, and `reset` events): Svelte's `oninput`
- * handler expects that `currentTarget`. Blocks for classes `elementType` doesn't
- * know (`BaseProps`) are left alone.
+ * component events too. A wrapper can then spread Svelte's `HTMLAttributes` onto
+ * a component whose event shares a name with a native event that Svelte types as
+ * a plain `Event`, such as the formkit `input`, `change`, and `reset` events:
+ * Svelte's `oninput` handler expects that `currentTarget`. `submit` is the
+ * exception. Svelte types `onsubmit` and `on:submit` with a `SubmitEvent`, which
+ * auro-form's `CustomEvent` isn't, so a spread that includes them is rejected.
+ * That error is correct: the handler would read a `submitter` that isn't there.
+ * Blocks for classes `elementType` doesn't know (`BaseProps`) are left alone.
  */
 function targetComponentEvents(
   contents: string,
