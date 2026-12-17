@@ -20,8 +20,8 @@
  * (`on:click`, `on:focus`, …) would otherwise be absent from every element type.
  * Unlike the JSX tool there is no `includeDefaultDOMEvents` flag here — its only
  * lever is `globalEvents`, a string spliced verbatim into the shared
- * `type BaseEvents = { … }`. We pass {@link NATIVE_DOM_EVENTS} (the same 38-event
- * set the JSX tool injects, in Svelte-4 `on:` directive form, lib.dom types only)
+ * `type BaseEvents = { … }`. We pass {@link NATIVE_DOM_EVENTS} (the same 54-event
+ * set the JSX types use, in Svelte-4 `on:` directive form, lib.dom types only)
  * so those handlers type-check on every element.
  *
  * The tool's `BaseProps` omits `role`, `tabindex`, `aria-*`, and `data-*` (it spells
@@ -98,8 +98,9 @@ const GLOBAL_SVELTE_NAMESPACE = `declare global {
  * Native DOM event handlers to fold into the shared `BaseEvents` type via the
  * tool's `globalEvents` option (spliced verbatim inside `type BaseEvents = {…}`).
  * Mirrors the 38 events `@wc-toolkit/jsx-types` injects with
- * `includeDefaultDOMEvents`, translated to real DOM event names in Svelte-4
- * `"on:<name>"` directive form; {@link addSvelte5EventHandlers} then derives the
+ * `includeDefaultDOMEvents`, plus the pointer, focusin/focusout, and touch events
+ * that list lacks (the JSX side adds the same 16 through `JSX_MISSING_EVENTS`),
+ * translated to real DOM event names in Svelte-4 `"on:<name>"` directive form; {@link addSvelte5EventHandlers} then derives the
  * Svelte-5 `"on<name>"` property sibling for each. All handler types are lib.dom
  * globals, so the artifact stays self-contained (no `svelte/elements` import).
  *
@@ -154,6 +155,25 @@ const NATIVE_DOM_EVENTS = `
   "on:copy"?: (e: ClipboardEvent) => void;
   "on:cut"?: (e: ClipboardEvent) => void;
   "on:paste"?: (e: ClipboardEvent) => void;
+  // Pointer events
+  "on:pointerdown"?: (e: PointerEvent) => void;
+  "on:pointerup"?: (e: PointerEvent) => void;
+  "on:pointermove"?: (e: PointerEvent) => void;
+  "on:pointerenter"?: (e: PointerEvent) => void;
+  "on:pointerleave"?: (e: PointerEvent) => void;
+  "on:pointerover"?: (e: PointerEvent) => void;
+  "on:pointerout"?: (e: PointerEvent) => void;
+  "on:pointercancel"?: (e: PointerEvent) => void;
+  "on:gotpointercapture"?: (e: PointerEvent) => void;
+  "on:lostpointercapture"?: (e: PointerEvent) => void;
+  // Bubbling focus events
+  "on:focusin"?: (e: FocusEvent) => void;
+  "on:focusout"?: (e: FocusEvent) => void;
+  // Touch events
+  "on:touchstart"?: (e: TouchEvent) => void;
+  "on:touchend"?: (e: TouchEvent) => void;
+  "on:touchmove"?: (e: TouchEvent) => void;
+  "on:touchcancel"?: (e: TouchEvent) => void;
 `;
 
 /**
@@ -190,7 +210,7 @@ function addSvelte5EventHandlers(contents: string): string {
  *
  * Every element is mapped as `Partial<<Name>Props & BaseProps & BaseEvents>`.
  * `BaseProps` carries the inherited global HTML attributes (`tabindex`, `id`,
- * `role`, …) and {@link NATIVE_DOM_EVENTS} folds 38 native handlers into
+ * `role`, …) and {@link NATIVE_DOM_EVENTS} folds 54 native handlers into
  * `BaseEvents`. A TypeScript intersection of object types intersects SAME-NAMED
  * members, so any name a component redeclares collides with the base copy — and a
  * bare intersection breaks a legitimate value two different ways:
