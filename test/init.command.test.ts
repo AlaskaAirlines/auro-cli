@@ -160,7 +160,15 @@ test("when every installed package predates CEMs, explains why and writes no fil
   assert.match(err, /No installed Auro components can be grounded/u);
   assert.match(err, /@aurodesignsystem\/auro-button@10\.4\.0/u);
   assert.match(err, /@aurodesignsystem\/auro-icon@8\.0\.0/u);
-  assert.match(err, /updated to a release that ships a custom-elements\.json/u);
+  assert.match(
+    err,
+    /this\s+release\s+ships\s+no\s+custom-elements\.json\.\s+If\s+a\s+newer\s+release\s+ships\s+one,\s+update\s+to\s+it/u,
+  );
+  assert.doesNotMatch(
+    err,
+    /until it's updated/u,
+    "doesn't promise a release with a CEM exists (auro-tokenlist has none)",
+  );
   assert.equal(stdout(), "", "stdout stays clean");
 });
 
@@ -199,8 +207,8 @@ test("points a pre-CEM legacy form package at auro-formkit instead of an update"
   );
   assert.doesNotMatch(
     err,
-    /auro-input@3\.2\.0 can't be grounded until it's updated/u,
-    "no release of a legacy standalone ships a manifest",
+    /auro-input@3\.2\.0 can't be grounded:\s+this\s+release/u,
+    "a legacy standalone is told to migrate, not update",
   );
   assert.match(
     err,
@@ -266,7 +274,7 @@ test("tells a package with a malformed custom-elements.json to reinstall, not up
   );
   assert.doesNotMatch(
     err,
-    /auro-button@12\.3\.0 can't be grounded until it's updated/u,
+    /auro-button@12\.3\.0 can't be grounded:\s+this\s+release/u,
     "a broken install isn't reported as a release with no CEM",
   );
   assert.equal(stdout(), "", "stdout stays clean");

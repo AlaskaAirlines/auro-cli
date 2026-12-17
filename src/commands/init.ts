@@ -555,7 +555,10 @@ function reportWithoutManifest(packages: InstalledWithoutManifest[]): void {
         }
         return isLegacyFormkitPackage(pkg)
           ? `${name} can't be grounded; it now lives in ${FORMKIT_PACKAGE}, so migrate to that instead.`
-          : `${name} can't be grounded until it's updated to a release that ships a custom-elements.json.`;
+          : // Don't promise an update: some packages (auro-tokenlist) ship no
+            // custom-elements.json even in their latest release, and init is
+            // offline so it can't check.
+            `${name} can't be grounded: this release ships no custom-elements.json. If a newer release ships one, update to it.`;
       }),
       "yellow",
     ),
