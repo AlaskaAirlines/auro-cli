@@ -198,3 +198,26 @@ test("withoutManifestFromOutcomes keeps only installed-without-manifest misses",
     "installedFromOutcomes is unchanged by the new field",
   );
 });
+
+test("detectInstallation flags a malformed custom-elements.json as unreadable, not missing", async (t) => {
+  const cwd = await tempCwd(t);
+  await installLocalPackage(cwd, BUTTON, "12.3.0", null, {
+    rawManifest: '{"schemaVersion": "1.0.0", "modules": [',
+  });
+  await installLocalPackage(cwd, ICON, "6.1.0", null, { omitManifest: true });
+  t.mock.method(process, "cwd", () => cwd);
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("detectInstallation must not touch the network");
+  });
+
+  const { installed, withoutManifest } = await detectInstallation([
+    BUTTON,
+    ICON,
+  ]);
+
+  assert.deepEqual(installed, [], "neither package can be grounded");
+  assert.deepEqual(withoutManifest, [
+    { pkg: BUTTON, version: "12.3.0", unreadable: true },
+    { pkg: ICON, version: "6.1.0" },
+  ]);
+});

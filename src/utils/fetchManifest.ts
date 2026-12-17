@@ -31,6 +31,12 @@ export interface ManifestFetchResult {
    * "installed without a CEM" apart from "not installed".
    */
   installedWithoutManifest?: string;
+  /**
+   * Set alongside {@link installedWithoutManifest} when the package's
+   * custom-elements.json *exists* but couldn't be read or parsed (a corrupt or
+   * partial install), so callers don't mistake it for a release with no CEM.
+   */
+  manifestUnreadable?: true;
   /** Human-readable reason the manifest was unavailable. */
   reason?: string;
   /** True when the failure was transient (network/5xx/parse), not a genuine 404. */
@@ -79,8 +85,10 @@ function isInside(parent: string, child: string): boolean {
 type LocalRead =
   /** Not installed (or its package.json is unreadable). */
   | { kind: "missing" }
-  /** Installed, but ships no readable manifest. */
+  /** Installed, but ships no manifest file. */
   | { kind: "no-manifest"; version?: string }
+  /** Installed with a manifest file that couldn't be read or parsed. */
+  | { kind: "unreadable-manifest"; version?: string }
   /** Installed with a parsed manifest. */
   | { kind: "manifest"; result: ManifestFetchResult };
 
@@ -132,10 +140,15 @@ async function readLocalManifest(pkg: string): Promise<LocalRead> {
       kind: "manifest",
       result: { target: pkg, manifest, source: "local", version },
     };
-  } catch {
-    // Installed but ships no manifest (e.g. a release that predates CEM
-    // publishing) — let the caller fall back to unpkg or report it.
-    return { kind: "no-manifest", version };
+  } catch (error) {
+    // Only a missing file means the release ships no manifest (e.g. one that
+    // predates CEM publishing). Anything else — a parse error, a permissions
+    // problem — is a broken install, which "update the package" won't explain.
+    // Either way the caller can fall back to unpkg or report it.
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR"
+      ? { kind: "no-manifest", version }
+      : { kind: "unreadable-manifest", version };
   }
 }
 
@@ -170,6 +183,16 @@ export async function fetchManifest(
         reason:
           "installed locally but ships no custom-elements.json, and network fetching is disabled",
         installedWithoutManifest: local.version ?? "",
+      };
+    }
+    if (local.kind === "unreadable-manifest" && !allowNetwork) {
+      return {
+        target,
+        manifest: null,
+        reason:
+          "installed locally but its custom-elements.json can't be read or parsed, and network fetching is disabled",
+        installedWithoutManifest: local.version ?? "",
+        manifestUnreadable: true,
       };
     }
   }

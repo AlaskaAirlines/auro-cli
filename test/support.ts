@@ -136,7 +136,12 @@ export async function installLocalPackage(
   pkg: string,
   version: string,
   manifest: unknown,
-  options: { customElements?: string; omitManifest?: boolean } = {},
+  options: {
+    customElements?: string;
+    omitManifest?: boolean;
+    /** Write this text verbatim as the manifest (e.g. malformed JSON). */
+    rawManifest?: string;
+  } = {},
 ): Promise<void> {
   const pkgDir = path.join(cwd, "node_modules", ...pkg.split("/"));
   await mkdir(pkgDir, { recursive: true });
@@ -152,7 +157,10 @@ export async function installLocalPackage(
   }
   const manifestPath = path.join(pkgDir, manifestRel);
   await mkdir(path.dirname(manifestPath), { recursive: true });
-  await writeFile(manifestPath, JSON.stringify(manifest));
+  await writeFile(
+    manifestPath,
+    options.rawManifest ?? JSON.stringify(manifest),
+  );
 }
 
 /** Directory holding the vendored real-package fixtures (`packages/<name>/`). */
