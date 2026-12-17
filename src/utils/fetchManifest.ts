@@ -25,9 +25,10 @@ export interface ManifestFetchResult {
   version?: string;
   /**
    * Set on an offline (`allowNetwork: false`) miss when the package *is*
-   * installed in local `node_modules` but ships no custom-elements.json there —
-   * e.g. a release that predates CEM publishing. Holds the installed version from
-   * its `package.json` (`""` when it declares none), so callers can tell
+   * installed in local `node_modules` but has no usable `custom-elements.json`
+   * there, such as a release that predates CEM publishing or a corrupt install
+   * (see {@link manifestUnreadable}). Holds the installed version from its
+   * `package.json` (`""` when it declares none), so callers can tell
    * "installed without a CEM" apart from "not installed".
    */
   installedWithoutManifest?: string;
@@ -48,7 +49,7 @@ export interface FetchManifestOptions {
   /**
    * Read an installed copy from the current directory's `node_modules` before
    * falling back to unpkg. Defaults to true. Only applies when `target` has no
-   * explicit version/tag — an explicit ref means "exactly this version", which
+   * explicit version/tag. An explicit ref means "exactly this version", which
    * the local install may not match.
    */
   preferLocal?: boolean;
@@ -61,7 +62,7 @@ export interface FetchManifestOptions {
 
 /**
  * Split a target into its package name and optional version/tag. The scope's
- * leading `@` (`@scope/name`) is not a separator — only a later `@` is:
+ * leading `@` (`@scope/name`) is not a separator; only a later `@` is:
  * `@aurodesignsystem/auro-button@3.0.0` → `{ pkg, ref: "3.0.0" }`.
  */
 function parseTarget(target: string): { pkg: string; ref?: string } {
@@ -73,8 +74,8 @@ function parseTarget(target: string): { pkg: string; ref?: string } {
 }
 
 /**
- * Whether `child` resolves to `parent` itself or a path nested inside it —
- * used to keep local reads confined to the intended directory.
+ * Whether `child` resolves to `parent` itself or a path nested inside it. Used
+ * to keep local reads confined to the intended directory.
  */
 function isInside(parent: string, child: string): boolean {
   const rel = path.relative(parent, child);
@@ -156,7 +157,7 @@ async function readLocalManifest(pkg: string): Promise<LocalRead> {
  * Resolve a package's Custom Elements Manifest (`custom-elements.json`),
  * preferring a copy installed in the current directory's `node_modules` (so the
  * API shown matches the version the user actually has) and falling back to
- * unpkg for anything not installed. Never throws — failures are returned as a
+ * unpkg for anything not installed. Never throws: failures are returned as a
  * result so callers can distinguish a genuine absence (404) from a transient
  * error. `target` may be a bare package name (`@aurodesignsystem/auro-button`)
  * or include a dist-tag or version (`@aurodesignsystem/auro-button@latest`).

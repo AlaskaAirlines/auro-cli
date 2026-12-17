@@ -123,6 +123,30 @@ test("falls back to unpkg when installed but shipping no manifest", async (t) =>
   assert.equal(fetchMock.mock.callCount(), 1);
 });
 
+test("falls back to unpkg when the installed manifest can't be parsed", async (t) => {
+  const cwd = await tempCwd(t);
+  await installLocalPackage(cwd, PKG, "12.3.0", null, {
+    rawManifest: "{ not json",
+  });
+  t.mock.method(process, "cwd", () => cwd);
+  const remote = elementManifest("auro-button");
+  const fetchMock = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(JSON.stringify(remote), { status: 200 }),
+  );
+
+  const result = await fetchManifest(PKG);
+
+  assert.equal(result.source, "unpkg");
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(
+    result.manifestUnreadable,
+    undefined,
+    "the unreadable flag is only for offline misses",
+  );
+});
+
 test("falls back to unpkg when the package is not installed", async (t) => {
   const cwd = await tempCwd(t); // empty, no node_modules
   t.mock.method(process, "cwd", () => cwd);

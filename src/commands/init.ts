@@ -532,11 +532,11 @@ function joinList(items: string[]): string {
 }
 
 /**
- * Warn (yellow banner, stderr) about Auro packages installed at a version that
- * ships no `custom-elements.json` — typically a release predating CEM publishing.
+ * Warn (yellow banner, stderr) about Auro packages installed without a usable
+ * `custom-elements.json`, typically a release predating CEM publishing.
  * They are never grounded, so without this they would be silently skipped.
- * Legacy standalone form packages never got a release with one; they're told to
- * move to auro-formkit instead. A package whose custom-elements.json is there but
+ * Legacy standalone form packages have moved to auro-formkit, so they're told to
+ * migrate there instead of updating. A package whose custom-elements.json is there but
  * can't be read or parsed is a broken install, so it's told to reinstall rather
  * than update. Offline: the installed versions come from the local detection
  * pass. No-op when there are none.
@@ -593,8 +593,8 @@ export async function runInit(options: InitOptions): Promise<void> {
         : "No installed Auro components found; nothing to ground. Install an Auro component package and re-run `auro init`.",
     );
     reportWithoutManifest(withoutManifest);
-    // Legacy standalone form packages have no release to update to; moving to
-    // formkit is their fix, so offer it here too.
+    // Legacy standalone form packages have moved to formkit; migrating is their
+    // fix, so offer it here too.
     if (withoutManifest.some(({ pkg }) => isLegacyFormkitPackage(pkg))) {
       await offerFormkitMigration(cwd, options);
     }
