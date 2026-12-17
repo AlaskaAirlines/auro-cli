@@ -1092,7 +1092,7 @@ older releases ship none. Use a scratch project with no other Auro packages.
 1. **Only pre-CEM packages.** `npm install @aurodesignsystem/auro-button@10`, then
    run `auro init --offline`.
    - **Expect:** the spinner says
-     `No installed Auro components can be grounded; nothing to ground. Fix the packages listed below…`
+     `No installed Auro components can be grounded; nothing to ground. See the packages listed below.`
      (not "No installed Auro components found"). A yellow banner,
      `⚠  1 installed Auro package(s) can't be grounded`, lists
      `@aurodesignsystem/auro-button@10.x.x can't be grounded: this release ships no custom-elements.json. If a newer release ships one, update to it.`

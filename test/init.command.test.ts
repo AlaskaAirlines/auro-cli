@@ -245,6 +245,41 @@ test("grounds CEM packages and warns about pre-CEM ones alongside them", async (
   assert.equal(stdout(), "", "stdout stays clean");
 });
 
+test("names a pre-CEM package without a version when its package.json declares none", async (t) => {
+  const cwd = await tempCwd(t);
+  const pkgDir = path.join(
+    cwd,
+    "node_modules",
+    "@aurodesignsystem",
+    "auro-icon",
+  );
+  await mkdir(pkgDir, { recursive: true });
+  await writeFile(
+    path.join(pkgDir, "package.json"),
+    JSON.stringify({ name: "@aurodesignsystem/auro-icon" }),
+  );
+  t.mock.method(process, "cwd", () => cwd);
+  t.mock.method(process, "exit", () => {
+    throw new Error("should not exit when nothing can be grounded");
+  });
+  const stdout = captureWrite(t, process.stdout);
+  const stderr = captureWrite(t, process.stderr);
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("init must not hit the network");
+  });
+
+  await runInit({ offline: true });
+
+  const err = stderr();
+  assert.match(
+    err,
+    /@aurodesignsystem\/auro-icon can't be grounded:\s+this\s+release/u,
+    "the bare package name, with no trailing @",
+  );
+  assert.doesNotMatch(err, /auro-icon@/u, "no empty version is printed");
+  assert.equal(stdout(), "", "stdout stays clean");
+});
+
 test("tells a package with a malformed custom-elements.json to reinstall, not update", async (t) => {
   const cwd = await tempCwd(t);
   await installLocalPackage(
