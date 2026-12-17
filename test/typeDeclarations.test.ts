@@ -589,13 +589,14 @@ test("a consumer with skipLibCheck: false type-checks the package with no errors
 
 /**
  * A consumer that sets standard handlers and global attributes on `auro-thing`
- * in Svelte markup and in the JSX element map Preact and Solid use, and checks
- * that a component attribute keeps its own type. Imports the package from
+ * in Svelte markup and in the JSX element maps Preact and Solid use, and checks
+ * that a component attribute keeps its own type and that handlers those
+ * frameworks never fire are rejected. Imports the package from
  * `entry`.
  */
 function markupConsumer(entry: string): string {
   return [
-    `import type { CustomElements } from "${entry}";`,
+    `import type { CustomElements, CustomElementsSolidJs } from "${entry}";`,
     'type Svelte = svelteHTML.IntrinsicElements["auro-thing"];',
     "export const svelte: Svelte = {",
     "  onclick: (e: MouseEvent) => e.button,",
@@ -620,6 +621,25 @@ function markupConsumer(entry: string): string {
     "};",
     "// @ts-expect-error A component attribute keeps its own type.",
     'export const badJsx: Jsx = { variant: "bogus" };',
+    // Preact and Solid fire `onDblClick` (`dblclick`) on a custom element, and
+    // never fire `onDoubleClick` or `onKeyPressed`.
+    'type Solid = CustomElementsSolidJs["auro-thing"];',
+    "export const dblClick: [Jsx, Solid] = [",
+    "  { onDblClick: (e: MouseEvent) => e.button },",
+    "  { onDblClick: (e: MouseEvent) => e.button },",
+    "];",
+    "export const deadPreact: Jsx[] = [",
+    "  // @ts-expect-error Preact never fires onDoubleClick on a custom element.",
+    "  { onDoubleClick: (e: MouseEvent) => e.button },",
+    "  // @ts-expect-error There is no keypressed event.",
+    "  { onKeyPressed: (e: KeyboardEvent) => e.key },",
+    "];",
+    "export const deadSolid: Solid[] = [",
+    "  // @ts-expect-error Solid never fires onDoubleClick on a custom element.",
+    "  { onDoubleClick: (e: MouseEvent) => e.button },",
+    "  // @ts-expect-error There is no keypressed event.",
+    "  { onKeyPressed: (e: KeyboardEvent) => e.key },",
+    "];",
     "",
   ].join("\n");
 }

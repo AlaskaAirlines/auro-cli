@@ -68,11 +68,18 @@ type HandlersOf<D> = 0 extends 1 & D ? never : Exclude<Extract<keyof D, `on${str
 type UnfiredCaptures<D> = { [K in UnfiredHandlers as `${K}Capture`]?: K extends keyof D ? D[K] : D extends { onLoad?: infer H } ? H : never };
 
 /**
- * Every handler in `HandlersOf<D>`, with `D`'s own type, the `UnfiredCaptures<D>`
- * `D` does not declare, and the `BaseEvents` handlers `D` does not declare; just
- * `BaseEvents` when `D` is `any`.
+ * `BaseEvents` handlers named for Preact and Solid, which React never calls:
+ * React spells the event `onDoubleClick`, and adds a listener for an unknown
+ * `on*` prop under the name as written (`DblClick`), which never fires.
  */
-type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D | UnfiredHandlers>;
+type NonReactHandlers = "onDblClick";
+
+/**
+ * Every handler in `HandlersOf<D>`, with `D`'s own type, the `UnfiredCaptures<D>`
+ * `D` does not declare, and the `BaseEvents` handlers `D` does not declare,
+ * except `NonReactHandlers`; just `BaseEvents` when `D` is `any`.
+ */
+type EventsFrom<D> = 0 extends 1 & D ? BaseEvents : Pick<D, HandlersOf<D>> & Omit<UnfiredCaptures<D>, keyof D> & Omit<BaseEvents, keyof D | UnfiredHandlers | NonReactHandlers>;
 
 /**
  * The element map with `D`'s handlers. A component's own event props
@@ -298,8 +305,8 @@ type BaseEvents = {
   onClick?: (event: MouseEvent) => void;
   /** Fired when the context menu is triggered, often by right-clicking. */
   onContextMenu?: (event: MouseEvent) => void;
-  /** Fired when the element is double-clicked. */
-  onDoubleClick?: (event: MouseEvent) => void;
+  /** Fired when the element is double-clicked (the `dblclick` event). */
+  onDblClick?: (event: MouseEvent) => void;
   /** Fired repeatedly as the draggable element is being dragged. */
   onDrag?: (event: DragEvent) => void;
   /** Fired when the dragging of a draggable element is finished. */
@@ -337,8 +344,6 @@ type BaseEvents = {
   onKeyDown?: (event: KeyboardEvent) => void;
   /** Fired when a key is released.. */
   onKeyUp?: (event: KeyboardEvent) => void;
-  /** Fired when a key is pressed down. */
-  onKeyPressed?: (event: KeyboardEvent) => void;
 
   // Focus Events
 
