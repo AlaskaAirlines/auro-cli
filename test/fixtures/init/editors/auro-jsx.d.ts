@@ -68,11 +68,12 @@ type HandlersOf<D> = 0 extends 1 & D ? never : Exclude<Extract<keyof D, `on${str
 type UnfiredCaptures<D> = { [K in UnfiredHandlers as `${K}Capture`]?: K extends keyof D ? D[K] : D extends { onLoad?: infer H } ? H : never };
 
 /**
- * `BaseEvents` handlers named for Preact and Solid, which React never calls:
- * React spells the event `onDoubleClick`, and adds a listener for an unknown
- * `on*` prop under the name as written (`DblClick`), which never fires.
+ * `BaseEvents` handlers React never calls on a custom element. React adds a
+ * listener for an `on*` prop it doesn't know under the name as written
+ * (`DblClick`, `FocusIn`), which never fires. React spells double-click
+ * `onDoubleClick`, and has no `focusin` or `focusout` handler.
  */
-type NonReactHandlers = "onDblClick";
+type NonReactHandlers = "onDblClick" | "onFocusIn" | "onFocusOut";
 
 /**
  * Every handler in `HandlersOf<D>`, with `D`'s own type, the `UnfiredCaptures<D>`
@@ -404,6 +405,41 @@ type BaseEvents = {
   onPaste?: (event: ClipboardEvent) => void;
 
 
+
+  // Pointer, focusin/focusout, and touch events
+
+  /** Fired when a pointer becomes active, such as a mouse button press, a pen contact, or a touch. */
+  onPointerDown?: (event: PointerEvent) => void;
+  /** Fired when a pointer is no longer active. */
+  onPointerUp?: (event: PointerEvent) => void;
+  /** Fired when a pointer changes position. */
+  onPointerMove?: (event: PointerEvent) => void;
+  /** Fired when a pointer moves into the element. */
+  onPointerEnter?: (event: PointerEvent) => void;
+  /** Fired when a pointer moves out of the element. */
+  onPointerLeave?: (event: PointerEvent) => void;
+  /** Fired when a pointer moves into the element or one of its descendants. */
+  onPointerOver?: (event: PointerEvent) => void;
+  /** Fired when a pointer moves out of the element or one of its descendants. */
+  onPointerOut?: (event: PointerEvent) => void;
+  /** Fired when the browser cancels a pointer, such as when a touch turns into a scroll. */
+  onPointerCancel?: (event: PointerEvent) => void;
+  /** Fired when the element captures a pointer. */
+  onGotPointerCapture?: (event: PointerEvent) => void;
+  /** Fired when the element releases a captured pointer. */
+  onLostPointerCapture?: (event: PointerEvent) => void;
+  /** Fired when the element or one of its descendants is about to receive focus. Unlike `focus`, it bubbles. */
+  onFocusIn?: (event: FocusEvent) => void;
+  /** Fired when the element or one of its descendants is about to lose focus. Unlike `blur`, it bubbles. */
+  onFocusOut?: (event: FocusEvent) => void;
+  /** Fired when a touch point is placed on the element. */
+  onTouchStart?: (event: TouchEvent) => void;
+  /** Fired when a touch point is removed. */
+  onTouchEnd?: (event: TouchEvent) => void;
+  /** Fired when a touch point moves. */
+  onTouchMove?: (event: TouchEvent) => void;
+  /** Fired when the browser cancels a touch point. */
+  onTouchCancel?: (event: TouchEvent) => void;
 };
 
 
