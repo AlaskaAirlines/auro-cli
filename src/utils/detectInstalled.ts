@@ -52,26 +52,29 @@ export function installedFromOutcomes(
 }
 
 /**
- * A component package installed in `node_modules` at a version that ships no
- * `custom-elements.json` (typically a release that predates CEM publishing), so
- * it can't be grounded until it's updated.
+ * A component package installed in `node_modules` without a usable
+ * `custom-elements.json`, so it can't be grounded. Usually it's a release that
+ * predates CEM publishing; when `unreadable` is set, the file is there but can't
+ * be read or parsed.
  */
 export interface InstalledWithoutManifest {
-  /** The installed npm package, e.g. `@aurodesignsystem/auro-button`. */
+  /** The installed npm package, such as `@aurodesignsystem/auro-button`. */
   pkg: string;
   /** The installed version from its `package.json`; `""` when it declares none. */
   version: string;
   /**
-   * True when a custom-elements.json *is* there but can't be read or parsed — a
-   * broken install to reinstall, not a release to update. Omitted otherwise.
+   * True when a `custom-elements.json` *is* there but can't be read or parsed.
+   * That's a broken install to reinstall, not a release to update. Omitted
+   * otherwise.
    */
   unreadable?: true;
 }
 
 /**
- * Pick the packages that are installed locally but ship no manifest out of a set
- * of offline manifest fetch outcomes. Pure and side-effect-free; the counterpart
- * of {@link installedFromOutcomes}, which never includes these.
+ * Pick the packages that are installed locally but have no usable manifest out
+ * of a set of offline manifest fetch outcomes, including ones whose manifest
+ * can't be read or parsed. Pure and side-effect-free; the counterpart of
+ * {@link installedFromOutcomes}, which never includes these.
  */
 export function withoutManifestFromOutcomes(
   outcomes: readonly ManifestFetchResult[],
@@ -91,18 +94,21 @@ export function withoutManifestFromOutcomes(
 
 /** Every curated package's install state, split by whether it can be grounded. */
 export interface Installation {
-  /** Installed with a manifest — the set `auro init` grounds against. */
+  /** Installed with a manifest: the set `auro init` grounds against. */
   installed: InstalledComponent[];
-  /** Installed, but at a version that ships no manifest — can't be grounded. */
+  /**
+   * Installed without a usable manifest, either because the release ships none
+   * or because it can't be read or parsed, so these can't be grounded.
+   */
   withoutManifest: InstalledWithoutManifest[];
 }
 
 /**
  * Scan the current directory's `node_modules` for Auro component packages and
  * classify each as installed with a manifest, installed without one (with its
- * version), or not installed (omitted). Local reads only — never hits the
- * network. Defaults to the curated candidate list; pass an explicit set to scope
- * the scan.
+ * version), or not installed (omitted). It only reads local files and never
+ * hits the network. Defaults to the curated candidate list; pass an explicit set
+ * to scope the scan.
  */
 export async function detectInstallation(
   packages: readonly string[] = AURO_COMPONENT_PACKAGES,
@@ -125,9 +131,9 @@ export async function detectInstallation(
 /**
  * Detect which Auro component packages are installed in the current directory's
  * `node_modules`, capturing each one's installed version, manifest, and public
- * entry points (see {@link readPackageEntryPoints}). Local
- * reads only — never hits the network — so the result reflects exactly what the
- * project has installed (the version-pinned set `auro init` grounds against).
+ * entry points (see {@link readPackageEntryPoints}). It only reads local files
+ * and never hits the network, so the result reflects exactly what the project
+ * has installed (the version-pinned set `auro init` grounds against).
  * Packages installed without a manifest are excluded; use
  * {@link detectInstallation} to see them. Defaults to the curated candidate list;
  * pass an explicit set to scope the scan.

@@ -186,11 +186,11 @@ function specifierFor(pkg: string, subpath: string): string {
 }
 
 /**
- * Normalises the installed packages into a flat component list, deriving each
+ * Normalizes the installed packages into a flat component list, deriving each
  * component's import specifier and flagging any tag registered by more than one
  * package. It's pure and has no side effects, since {@link detectInstallation}
- * does the network and file system work upstream, so it can be unit-tested
- * against synthetic manifests.
+ * does the file system work upstream, so it can be unit-tested against synthetic
+ * manifests.
  *
  * A package is treated as multi-component ("monorepo") when its manifest registers
  * more than one element. Each component imports from the package entry point that
@@ -308,10 +308,10 @@ export function resolveComponents(
 }
 
 /**
- * Detect the installed Auro packages in the current project and normalise them
- * into a {@link ResolveResult}, plus the packages installed at a version that
- * ships no manifest (reported, never grounded). Delegates detection to
- * {@link detectInstallation} (local-only, version-pinned) and normalisation to
+ * Detect the installed Auro packages in the current project and normalize them
+ * into a {@link ResolveResult}, plus the packages installed without a usable
+ * manifest (reported, never grounded). Delegates detection to
+ * {@link detectInstallation} (local-only, version-pinned) and normalization to
  * {@link resolveComponents}. Pass an explicit package set to scope the scan;
  * defaults to the curated candidate list.
  */
