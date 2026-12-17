@@ -592,7 +592,7 @@ export async function runInit(options: InitOptions): Promise<void> {
   if (components.length === 0) {
     spinner.warn(
       withoutManifest.length > 0
-        ? "No installed Auro components can be grounded; nothing to ground. Fix the packages listed below and re-run `auro init`."
+        ? "No installed Auro components can be grounded; nothing to ground. See the packages listed below."
         : "No installed Auro components found; nothing to ground. Install an Auro component package and re-run `auro init`.",
     );
     reportWithoutManifest(withoutManifest);

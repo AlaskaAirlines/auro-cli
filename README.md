@@ -317,6 +317,7 @@ The JSX and Svelte types type-check your use of Auro tags (unknown attributes, w
 
 **Other things it does.**
 
+- If an installed Auro package can't be grounded, a banner on stderr lists it with its version and what to do. The installed release may ship no `custom-elements.json` (update if a newer release ships one), a standalone form package may have moved to `@aurodesignsystem/auro-formkit` (migrate), or its `custom-elements.json` may be damaged (reinstall).
 - If git would ignore a file it wrote, a banner lists the file. An interactive run offers to add `.gitignore` entries that keep it tracked; `--yes` adds them without asking. Otherwise it only warns.
 - If the app uses a standalone form package that now ships in `@aurodesignsystem/auro-formkit`, an interactive run offers to migrate it, which edits `package.json` and rewrites the imports. A non-interactive run only tells you. After migrating, run `npm install` and `auro init` again.
 - Any installed component that's behind its latest release is listed on stderr. `--offline` skips this check.
