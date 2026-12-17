@@ -8,10 +8,8 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { access, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import process from "node:process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -27,7 +25,7 @@ import {
   emitTypeDeclarations,
   rootEntryTypes,
 } from "../src/scripts/build/typeDeclarations.ts";
-import { tempCwd } from "./support.ts";
+import { linkSvelte, svelteCheckErrors, tempCwd } from "./support.ts";
 
 const CLI_NODE_MODULES = fileURLToPath(
   new URL("../node_modules", import.meta.url),
@@ -762,6 +760,26 @@ const SVELTE_MARKUP = {
     "<auro-thing onfocusin={(e) => e.relatedTarget}>Save</auro-thing>",
     "",
   ].join("\n"),
+  // The AB#1700043 follow-up: a handler's currentTarget is the element, and a
+  // wrapper can spread Svelte's own attribute types onto it.
+  "Wrapper.svelte": [
+    '<script lang="ts">',
+    '  import "../dist/index.js";',
+    '  import type { HTMLAttributes, MouseEventHandler } from "svelte/elements";',
+    "  let { ...rest }: HTMLAttributes<HTMLElement> = $props();",
+    "  const focus: MouseEventHandler<HTMLElement> = (e) => e.currentTarget.focus();",
+    "  let width = $state(0);",
+    "  let active = $state(false);",
+    "</script>",
+    "",
+    "<auro-thing {...rest}>Save</auro-thing>",
+    '<auro-thing onclick={(e) => e.currentTarget.closest("form")}>Save</auro-thing>',
+    "<auro-thing onclick={(e) => e.currentTarget.variant}>Save</auro-thing>",
+    "<auro-thing onclick={focus} onkeydowncapture={(e) => e.key}>Save</auro-thing>",
+    '<auro-thing class={["x", active && "y"]} dir="auto" translate="">Save</auro-thing>',
+    "<auro-thing bind:clientWidth={width} ontoggle={(e) => e.type}>Save</auro-thing>",
+    "",
+  ].join("\n"),
   "Legacy.svelte": [
     '<script lang="ts">',
     '  import "../dist/index.js";',
@@ -784,46 +802,10 @@ const SVELTE_MARKUP = {
   ].join("\n"),
 };
 
-/**
- * Runs `svelte-check` over the Svelte components in `cwd/src` and returns each
- * error as `<file>: <message>`. Unlike {@link consumerErrors}, this merges the
- * generated types with Svelte's own `svelteHTML` declarations, as a consumer's
- * editor and CI do.
- */
-function svelteCheckErrors(cwd: string): string[] {
-  const result = spawnSync(
-    process.execPath,
-    [
-      path.join(CLI_NODE_MODULES, "svelte-check", "bin", "svelte-check"),
-      "--workspace",
-      cwd,
-      "--tsconfig",
-      "./tsconfig.json",
-      "--output",
-      "machine-verbose",
-    ],
-    { cwd, encoding: "utf-8" },
-  );
-  if (!result.stdout.includes("COMPLETED")) {
-    throw new Error(`svelte-check didn't finish:\n${result.stderr}`);
-  }
-  return result.stdout
-    .split("\n")
-    .map((line) => line.match(/^\d+ (\{.*\})$/)?.[1])
-    .filter((json): json is string => json !== undefined)
-    .map((json) => JSON.parse(json))
-    .filter((diagnostic) => diagnostic.type === "ERROR")
-    .map((diagnostic) => `${diagnostic.filename}: ${diagnostic.message}`);
-}
-
 test("svelte-check accepts standard handlers and global attributes on an element in Svelte markup", async (t) => {
   const cwd = await tempCwd(t);
   await stageProject(cwd);
-  await symlink(
-    path.join(CLI_NODE_MODULES, "svelte"),
-    path.join(cwd, "node_modules", "svelte"),
-    "junction",
-  );
+  await linkSvelte(cwd);
   await writeFile(
     path.join(cwd, "tsconfig.json"),
     JSON.stringify({

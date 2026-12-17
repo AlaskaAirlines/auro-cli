@@ -166,12 +166,13 @@ test("Svelte inlines CEM types and emits no package class import", () => {
 // ---------------------------------------------------------------------------
 // Event handlers: the tool emits only the Svelte 4 `on:event` directive form;
 // Svelte 5 uses handler *properties* (`onclick={…}`). buildSvelteTypes emits BOTH
-// so a component that uses either syntax type-checks against the same event type.
+// so a component that uses either syntax type-checks against the same event type,
+// with `currentTarget` typed as the element (Svelte's own handler shape).
 // ---------------------------------------------------------------------------
 
 test("Svelte emits both the Svelte 4 directive and Svelte 5 property event handler", () => {
   const svelte = buildSvelteTypes(COMPONENTS, RESOLVED_TAGS).contents;
-  const handler = String.raw`\?: \(e: CustomEvent<any>\) => void;`;
+  const handler = String.raw`\?: EventHandler<CustomEvent<any>, HTMLElement>;`;
   // Svelte 4 directive form (what the community tool emits).
   assert.match(
     svelte,
@@ -189,7 +190,7 @@ test("Svelte emits both the Svelte 4 directive and Svelte 5 property event handl
 // ---------------------------------------------------------------------------
 // Native DOM events: a CEM only declares a component's OWN events, so native
 // handlers (onClick/onFocus/…) must be folded in explicitly — JSX via the tool's
-// includeDefaultDOMEvents flag, Svelte via the NATIVE_DOM_EVENTS globalEvents
+// includeDefaultDOMEvents flag, Svelte via the SVELTE_NATIVE_EVENTS globalEvents
 // splice. Guards the option wiring beyond the opaque byte-exact golden.
 // ---------------------------------------------------------------------------
 
@@ -201,12 +202,26 @@ test("JSX includes native DOM event handlers on every element", () => {
   assert.match(jsx, /onKeyDown\?: \(event: KeyboardEvent\) => void;/u);
 });
 
-test("Svelte includes native DOM events in both the directive and property form", () => {
+test("Svelte includes native DOM events in the directive, property, and capture form", () => {
   const svelte = buildSvelteTypes(COMPONENTS, RESOLVED_TAGS).contents;
-  // Svelte 4 directive form (what NATIVE_DOM_EVENTS injects) …
-  assert.match(svelte, /"on:focus"\?: \(e: FocusEvent\) => void;/u);
-  // … and the Svelte 5 property sibling addSvelte5EventHandlers derives from it.
-  assert.match(svelte, /"onfocus"\?: \(e: FocusEvent\) => void;/u);
+  // The Svelte 4 directive, the Svelte 5 property, and its capture-phase form,
+  // each typed on the element BaseEvents is given.
+  assert.match(svelte, /"on:focus"\?: EventHandler<FocusEvent, T>;/u);
+  assert.match(svelte, /\bonfocus\?: EventHandler<FocusEvent, T>;/u);
+  assert.match(svelte, /\bonfocuscapture\?: EventHandler<FocusEvent, T>;/u);
+  assert.match(svelte, /^type BaseEvents<T> = \{$/mu);
+  assert.match(
+    svelte,
+    /"legacy-input": .*Omit<BaseEvents<HTMLElement>, keyof AuroInputProps>>;/u,
+  );
+  // An event that doesn't bubble has no capture form, as in Svelte's types.
+  assert.match(svelte, /\bonmouseenter\?:/u);
+  assert.doesNotMatch(svelte, /\bonmouseentercapture\?:/u);
+  // An event type newer than some TypeScript releases' lib.dom falls back to Event.
+  assert.match(
+    svelte,
+    /\bontoggle\?: EventHandler<DomEvent<"ToggleEvent">, T>;/u,
+  );
 });
 
 // ---------------------------------------------------------------------------

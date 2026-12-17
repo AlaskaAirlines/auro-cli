@@ -4,6 +4,12 @@
  */
 type Nullable<T> = { [K in keyof T]?: T[K] | null | undefined };
 
+/**
+ * A `class` value: a string, or the arrays and objects Svelte 5 combines into
+ * one with clsx.
+ */
+type ClassValue = ClassValue[] | Record<string, any> | string | number | bigint | boolean | null | undefined;
+
 type BaseProps = {
   /** Defines the element's semantic role for accessibility APIs. */
   role?: string;
@@ -120,11 +126,11 @@ type BaseProps = {
   /** Content added between the opening and closing tags of the element */
   children?: any;
   /** Used for declaratively styling one or more elements using CSS (Cascading Stylesheets) */
-  class?: string;
+  class?: ClassValue;
   /** Takes an object where the key is the class name(s) and the value is a boolean expression. When true, the class is applied, and when false, it is removed. */
   classList?: Record<string, boolean | undefined>;
   /** Specifies the text direction of the element. */
-  dir?: "ltr" | "rtl";
+  dir?: "ltr" | "rtl" | "auto";
   /** Contains a space-separated list of the part names of the element that should be exposed on the host element. */
   exportparts?: string;
   /** Specifies whether the element should be hidden. */
@@ -150,7 +156,7 @@ type BaseProps = {
   /** Specifies the tooltip text for the element. */
   title?: string;
   /** Passing 'no' excludes the element content from being translated. */
-  translate?: "yes" | "no";
+  translate?: "yes" | "no" | "";
 };
 
 /**
@@ -184,129 +190,406 @@ type AddedGlobals = {
   popovertarget?: string;
   /** The action to perform on the popover element controlled by this element. */
   popovertargetaction?: "show" | "hide" | "toggle";
+  /** How text typed into the element is capitalized on virtual keyboards. */
+  autocapitalize?: "characters" | "off" | "on" | "none" | "sentences" | "words";
+  /** Whether the browser corrects spelling as the user types. */
+  autocorrect?: "on" | "off" | "";
+  /** Whether the browser offers writing suggestions for the element's content. */
+  writingsuggestions?: boolean | "true" | "false";
+  /** The global identifier of a microdata item. */
+  itemid?: string;
+  /** Adds a microdata property to an item. */
+  itemprop?: string;
+  /** IDs of elements elsewhere in the document that hold more properties of this microdata item. */
+  itemref?: string;
+  /** Creates a microdata item. */
+  itemscope?: boolean;
+  /** The URL of the vocabulary that defines the microdata item's properties. */
+  itemtype?: string;
+  /** Binds the element's `clientWidth` (read-only). */
+  "bind:clientWidth"?: number;
+  /** Binds the element's `clientHeight` (read-only). */
+  "bind:clientHeight"?: number;
+  /** Binds the element's `offsetWidth` (read-only). */
+  "bind:offsetWidth"?: number;
+  /** Binds the element's `offsetHeight` (read-only). */
+  "bind:offsetHeight"?: number;
+  /** Binds the element's content rectangle from a `ResizeObserver` (read-only). */
+  "bind:contentRect"?: DOMRectReadOnly;
+  /** Binds the element's content box size from a `ResizeObserver` (read-only). */
+  "bind:contentBoxSize"?: ResizeObserverSize[];
+  /** Binds the element's border box size from a `ResizeObserver` (read-only). */
+  "bind:borderBoxSize"?: ResizeObserverSize[];
+  /** Binds the element's content box size in device pixels from a `ResizeObserver` (read-only). */
+  "bind:devicePixelContentBoxSize"?: ResizeObserverSize[];
+  /** Binds whether the element has focus (read-only). */
+  "bind:focused"?: boolean;
+  /** Binds the element's `innerHTML`. The element must be `contenteditable`. */
+  "bind:innerHTML"?: string;
+  /** Binds the element's `innerText`. The element must be `contenteditable`. */
+  "bind:innerText"?: string;
+  /** Binds the element's `textContent`. The element must be `contenteditable`. */
+  "bind:textContent"?: string;
 };
 
-type BaseEvents = {
-  // Mouse events
-  "on:click"?: (e: MouseEvent) => void;
-  "onclick"?: (e: MouseEvent) => void;
-  "on:contextmenu"?: (e: MouseEvent) => void;
-  "oncontextmenu"?: (e: MouseEvent) => void;
-  "on:dblclick"?: (e: MouseEvent) => void;
-  "ondblclick"?: (e: MouseEvent) => void;
-  "on:mousedown"?: (e: MouseEvent) => void;
-  "onmousedown"?: (e: MouseEvent) => void;
-  "on:mouseenter"?: (e: MouseEvent) => void;
-  "onmouseenter"?: (e: MouseEvent) => void;
-  "on:mouseleave"?: (e: MouseEvent) => void;
-  "onmouseleave"?: (e: MouseEvent) => void;
-  "on:mousemove"?: (e: MouseEvent) => void;
-  "onmousemove"?: (e: MouseEvent) => void;
-  "on:mouseout"?: (e: MouseEvent) => void;
-  "onmouseout"?: (e: MouseEvent) => void;
-  "on:mouseover"?: (e: MouseEvent) => void;
-  "onmouseover"?: (e: MouseEvent) => void;
-  "on:mouseup"?: (e: MouseEvent) => void;
-  "onmouseup"?: (e: MouseEvent) => void;
-  // Drag events
-  "on:drag"?: (e: DragEvent) => void;
-  "ondrag"?: (e: DragEvent) => void;
-  "on:dragend"?: (e: DragEvent) => void;
-  "ondragend"?: (e: DragEvent) => void;
-  "on:dragenter"?: (e: DragEvent) => void;
-  "ondragenter"?: (e: DragEvent) => void;
-  "on:dragexit"?: (e: DragEvent) => void;
-  "ondragexit"?: (e: DragEvent) => void;
-  "on:dragleave"?: (e: DragEvent) => void;
-  "ondragleave"?: (e: DragEvent) => void;
-  "on:dragover"?: (e: DragEvent) => void;
-  "ondragover"?: (e: DragEvent) => void;
-  "on:dragstart"?: (e: DragEvent) => void;
-  "ondragstart"?: (e: DragEvent) => void;
-  "on:drop"?: (e: DragEvent) => void;
-  "ondrop"?: (e: DragEvent) => void;
-  // Keyboard events
-  "on:keydown"?: (e: KeyboardEvent) => void;
-  "onkeydown"?: (e: KeyboardEvent) => void;
-  "on:keyup"?: (e: KeyboardEvent) => void;
-  "onkeyup"?: (e: KeyboardEvent) => void;
-  "on:keypress"?: (e: KeyboardEvent) => void;
-  "onkeypress"?: (e: KeyboardEvent) => void;
-  // Focus events
-  "on:focus"?: (e: FocusEvent) => void;
-  "onfocus"?: (e: FocusEvent) => void;
-  "on:blur"?: (e: FocusEvent) => void;
-  "onblur"?: (e: FocusEvent) => void;
-  // Form events
-  "on:change"?: (e: Event) => void;
-  "onchange"?: (e: Event) => void;
-  "on:input"?: (e: Event) => void;
-  "oninput"?: (e: Event) => void;
-  "on:submit"?: (e: Event) => void;
-  "onsubmit"?: (e: Event) => void;
-  "on:reset"?: (e: Event) => void;
-  "onreset"?: (e: Event) => void;
-  // Scroll / wheel events
-  "on:scroll"?: (e: UIEvent) => void;
-  "onscroll"?: (e: UIEvent) => void;
-  "on:wheel"?: (e: WheelEvent) => void;
-  "onwheel"?: (e: WheelEvent) => void;
-  // Animation / transition events
-  "on:animationstart"?: (e: AnimationEvent) => void;
-  "onanimationstart"?: (e: AnimationEvent) => void;
-  "on:animationend"?: (e: AnimationEvent) => void;
-  "onanimationend"?: (e: AnimationEvent) => void;
-  "on:animationiteration"?: (e: AnimationEvent) => void;
-  "onanimationiteration"?: (e: AnimationEvent) => void;
-  "on:transitionend"?: (e: TransitionEvent) => void;
-  "ontransitionend"?: (e: TransitionEvent) => void;
-  // Resource events
-  "on:load"?: (e: Event) => void;
-  "onload"?: (e: Event) => void;
-  "on:error"?: (e: Event) => void;
-  "onerror"?: (e: Event) => void;
+/**
+ * An event handler whose `currentTarget` is the element it's on, the shape of
+ * Svelte's own `EventHandler` type.
+ */
+type EventHandler<E, T> = (event: E & { currentTarget: EventTarget & T }) => any;
+
+/**
+ * The DOM event type `Name`, or `Event` when this TypeScript release's lib.dom
+ * doesn't declare it.
+ */
+type DomEvent<Name extends string> = typeof globalThis extends Record<Name, { prototype: infer E }> ? E : Event;
+
+type BaseEvents<T> = {
   // Clipboard events
-  "on:copy"?: (e: ClipboardEvent) => void;
-  "oncopy"?: (e: ClipboardEvent) => void;
-  "on:cut"?: (e: ClipboardEvent) => void;
-  "oncut"?: (e: ClipboardEvent) => void;
-  "on:paste"?: (e: ClipboardEvent) => void;
-  "onpaste"?: (e: ClipboardEvent) => void;
-  // Pointer events
-  "on:pointerdown"?: (e: PointerEvent) => void;
-  "onpointerdown"?: (e: PointerEvent) => void;
-  "on:pointerup"?: (e: PointerEvent) => void;
-  "onpointerup"?: (e: PointerEvent) => void;
-  "on:pointermove"?: (e: PointerEvent) => void;
-  "onpointermove"?: (e: PointerEvent) => void;
-  "on:pointerenter"?: (e: PointerEvent) => void;
-  "onpointerenter"?: (e: PointerEvent) => void;
-  "on:pointerleave"?: (e: PointerEvent) => void;
-  "onpointerleave"?: (e: PointerEvent) => void;
-  "on:pointerover"?: (e: PointerEvent) => void;
-  "onpointerover"?: (e: PointerEvent) => void;
-  "on:pointerout"?: (e: PointerEvent) => void;
-  "onpointerout"?: (e: PointerEvent) => void;
-  "on:pointercancel"?: (e: PointerEvent) => void;
-  "onpointercancel"?: (e: PointerEvent) => void;
-  "on:gotpointercapture"?: (e: PointerEvent) => void;
-  "ongotpointercapture"?: (e: PointerEvent) => void;
-  "on:lostpointercapture"?: (e: PointerEvent) => void;
-  "onlostpointercapture"?: (e: PointerEvent) => void;
-  // Bubbling focus events
-  "on:focusin"?: (e: FocusEvent) => void;
-  "onfocusin"?: (e: FocusEvent) => void;
-  "on:focusout"?: (e: FocusEvent) => void;
-  "onfocusout"?: (e: FocusEvent) => void;
+  "on:copy"?: EventHandler<ClipboardEvent, T>;
+  oncopy?: EventHandler<ClipboardEvent, T>;
+  oncopycapture?: EventHandler<ClipboardEvent, T>;
+  "on:cut"?: EventHandler<ClipboardEvent, T>;
+  oncut?: EventHandler<ClipboardEvent, T>;
+  oncutcapture?: EventHandler<ClipboardEvent, T>;
+  "on:paste"?: EventHandler<ClipboardEvent, T>;
+  onpaste?: EventHandler<ClipboardEvent, T>;
+  onpastecapture?: EventHandler<ClipboardEvent, T>;
+  // Composition events
+  "on:compositionend"?: EventHandler<CompositionEvent, T>;
+  oncompositionend?: EventHandler<CompositionEvent, T>;
+  oncompositionendcapture?: EventHandler<CompositionEvent, T>;
+  "on:compositionstart"?: EventHandler<CompositionEvent, T>;
+  oncompositionstart?: EventHandler<CompositionEvent, T>;
+  oncompositionstartcapture?: EventHandler<CompositionEvent, T>;
+  "on:compositionupdate"?: EventHandler<CompositionEvent, T>;
+  oncompositionupdate?: EventHandler<CompositionEvent, T>;
+  oncompositionupdatecapture?: EventHandler<CompositionEvent, T>;
+  // Focus events
+  "on:focus"?: EventHandler<FocusEvent, T>;
+  onfocus?: EventHandler<FocusEvent, T>;
+  onfocuscapture?: EventHandler<FocusEvent, T>;
+  "on:focusin"?: EventHandler<FocusEvent, T>;
+  onfocusin?: EventHandler<FocusEvent, T>;
+  onfocusincapture?: EventHandler<FocusEvent, T>;
+  "on:focusout"?: EventHandler<FocusEvent, T>;
+  onfocusout?: EventHandler<FocusEvent, T>;
+  onfocusoutcapture?: EventHandler<FocusEvent, T>;
+  "on:blur"?: EventHandler<FocusEvent, T>;
+  onblur?: EventHandler<FocusEvent, T>;
+  onblurcapture?: EventHandler<FocusEvent, T>;
+  // Form events
+  "on:change"?: EventHandler<Event, T>;
+  onchange?: EventHandler<Event, T>;
+  onchangecapture?: EventHandler<Event, T>;
+  "on:beforeinput"?: EventHandler<InputEvent, T>;
+  onbeforeinput?: EventHandler<InputEvent, T>;
+  onbeforeinputcapture?: EventHandler<InputEvent, T>;
+  "on:input"?: EventHandler<Event, T>;
+  oninput?: EventHandler<Event, T>;
+  oninputcapture?: EventHandler<Event, T>;
+  "on:reset"?: EventHandler<Event, T>;
+  onreset?: EventHandler<Event, T>;
+  onresetcapture?: EventHandler<Event, T>;
+  "on:submit"?: EventHandler<SubmitEvent, T>;
+  onsubmit?: EventHandler<SubmitEvent, T>;
+  onsubmitcapture?: EventHandler<SubmitEvent, T>;
+  "on:invalid"?: EventHandler<Event, T>;
+  oninvalid?: EventHandler<Event, T>;
+  oninvalidcapture?: EventHandler<Event, T>;
+  "on:formdata"?: EventHandler<FormDataEvent, T>;
+  onformdata?: EventHandler<FormDataEvent, T>;
+  onformdatacapture?: EventHandler<FormDataEvent, T>;
+  // Resource events
+  "on:load"?: EventHandler<Event, T>;
+  onload?: EventHandler<Event, T>;
+  onloadcapture?: EventHandler<Event, T>;
+  "on:error"?: EventHandler<Event, T>;
+  onerror?: EventHandler<Event, T>;
+  onerrorcapture?: EventHandler<Event, T>;
+  // Popover events
+  "on:beforetoggle"?: EventHandler<DomEvent<"ToggleEvent">, T>;
+  onbeforetoggle?: EventHandler<DomEvent<"ToggleEvent">, T>;
+  onbeforetogglecapture?: EventHandler<DomEvent<"ToggleEvent">, T>;
+  "on:toggle"?: EventHandler<DomEvent<"ToggleEvent">, T>;
+  ontoggle?: EventHandler<DomEvent<"ToggleEvent">, T>;
+  ontogglecapture?: EventHandler<DomEvent<"ToggleEvent">, T>;
+  // Content visibility events
+  "on:contentvisibilityautostatechange"?: EventHandler<DomEvent<"ContentVisibilityAutoStateChangeEvent">, T>;
+  oncontentvisibilityautostatechange?: EventHandler<DomEvent<"ContentVisibilityAutoStateChangeEvent">, T>;
+  oncontentvisibilityautostatechangecapture?: EventHandler<DomEvent<"ContentVisibilityAutoStateChangeEvent">, T>;
+  // Keyboard events
+  "on:keydown"?: EventHandler<KeyboardEvent, T>;
+  onkeydown?: EventHandler<KeyboardEvent, T>;
+  onkeydowncapture?: EventHandler<KeyboardEvent, T>;
+  "on:keypress"?: EventHandler<KeyboardEvent, T>;
+  onkeypress?: EventHandler<KeyboardEvent, T>;
+  onkeypresscapture?: EventHandler<KeyboardEvent, T>;
+  "on:keyup"?: EventHandler<KeyboardEvent, T>;
+  onkeyup?: EventHandler<KeyboardEvent, T>;
+  onkeyupcapture?: EventHandler<KeyboardEvent, T>;
+  // Media events
+  "on:abort"?: EventHandler<Event, T>;
+  onabort?: EventHandler<Event, T>;
+  onabortcapture?: EventHandler<Event, T>;
+  "on:canplay"?: EventHandler<Event, T>;
+  oncanplay?: EventHandler<Event, T>;
+  oncanplaycapture?: EventHandler<Event, T>;
+  "on:canplaythrough"?: EventHandler<Event, T>;
+  oncanplaythrough?: EventHandler<Event, T>;
+  oncanplaythroughcapture?: EventHandler<Event, T>;
+  "on:cuechange"?: EventHandler<Event, T>;
+  oncuechange?: EventHandler<Event, T>;
+  oncuechangecapture?: EventHandler<Event, T>;
+  "on:durationchange"?: EventHandler<Event, T>;
+  ondurationchange?: EventHandler<Event, T>;
+  ondurationchangecapture?: EventHandler<Event, T>;
+  "on:emptied"?: EventHandler<Event, T>;
+  onemptied?: EventHandler<Event, T>;
+  onemptiedcapture?: EventHandler<Event, T>;
+  "on:encrypted"?: EventHandler<Event, T>;
+  onencrypted?: EventHandler<Event, T>;
+  onencryptedcapture?: EventHandler<Event, T>;
+  "on:ended"?: EventHandler<Event, T>;
+  onended?: EventHandler<Event, T>;
+  onendedcapture?: EventHandler<Event, T>;
+  "on:loadeddata"?: EventHandler<Event, T>;
+  onloadeddata?: EventHandler<Event, T>;
+  onloadeddatacapture?: EventHandler<Event, T>;
+  "on:loadedmetadata"?: EventHandler<Event, T>;
+  onloadedmetadata?: EventHandler<Event, T>;
+  onloadedmetadatacapture?: EventHandler<Event, T>;
+  "on:loadstart"?: EventHandler<Event, T>;
+  onloadstart?: EventHandler<Event, T>;
+  onloadstartcapture?: EventHandler<Event, T>;
+  "on:pause"?: EventHandler<Event, T>;
+  onpause?: EventHandler<Event, T>;
+  onpausecapture?: EventHandler<Event, T>;
+  "on:play"?: EventHandler<Event, T>;
+  onplay?: EventHandler<Event, T>;
+  onplaycapture?: EventHandler<Event, T>;
+  "on:playing"?: EventHandler<Event, T>;
+  onplaying?: EventHandler<Event, T>;
+  onplayingcapture?: EventHandler<Event, T>;
+  "on:progress"?: EventHandler<Event, T>;
+  onprogress?: EventHandler<Event, T>;
+  onprogresscapture?: EventHandler<Event, T>;
+  "on:ratechange"?: EventHandler<Event, T>;
+  onratechange?: EventHandler<Event, T>;
+  onratechangecapture?: EventHandler<Event, T>;
+  "on:seeked"?: EventHandler<Event, T>;
+  onseeked?: EventHandler<Event, T>;
+  onseekedcapture?: EventHandler<Event, T>;
+  "on:seeking"?: EventHandler<Event, T>;
+  onseeking?: EventHandler<Event, T>;
+  onseekingcapture?: EventHandler<Event, T>;
+  "on:stalled"?: EventHandler<Event, T>;
+  onstalled?: EventHandler<Event, T>;
+  onstalledcapture?: EventHandler<Event, T>;
+  "on:suspend"?: EventHandler<Event, T>;
+  onsuspend?: EventHandler<Event, T>;
+  onsuspendcapture?: EventHandler<Event, T>;
+  "on:timeupdate"?: EventHandler<Event, T>;
+  ontimeupdate?: EventHandler<Event, T>;
+  ontimeupdatecapture?: EventHandler<Event, T>;
+  "on:volumechange"?: EventHandler<Event, T>;
+  onvolumechange?: EventHandler<Event, T>;
+  onvolumechangecapture?: EventHandler<Event, T>;
+  "on:waiting"?: EventHandler<Event, T>;
+  onwaiting?: EventHandler<Event, T>;
+  onwaitingcapture?: EventHandler<Event, T>;
+  // Mouse and drag events
+  "on:auxclick"?: EventHandler<MouseEvent, T>;
+  onauxclick?: EventHandler<MouseEvent, T>;
+  onauxclickcapture?: EventHandler<MouseEvent, T>;
+  "on:click"?: EventHandler<MouseEvent, T>;
+  onclick?: EventHandler<MouseEvent, T>;
+  onclickcapture?: EventHandler<MouseEvent, T>;
+  "on:contextmenu"?: EventHandler<MouseEvent, T>;
+  oncontextmenu?: EventHandler<MouseEvent, T>;
+  oncontextmenucapture?: EventHandler<MouseEvent, T>;
+  "on:dblclick"?: EventHandler<MouseEvent, T>;
+  ondblclick?: EventHandler<MouseEvent, T>;
+  ondblclickcapture?: EventHandler<MouseEvent, T>;
+  "on:drag"?: EventHandler<DragEvent, T>;
+  ondrag?: EventHandler<DragEvent, T>;
+  ondragcapture?: EventHandler<DragEvent, T>;
+  "on:dragend"?: EventHandler<DragEvent, T>;
+  ondragend?: EventHandler<DragEvent, T>;
+  ondragendcapture?: EventHandler<DragEvent, T>;
+  "on:dragenter"?: EventHandler<DragEvent, T>;
+  ondragenter?: EventHandler<DragEvent, T>;
+  ondragentercapture?: EventHandler<DragEvent, T>;
+  "on:dragexit"?: EventHandler<DragEvent, T>;
+  ondragexit?: EventHandler<DragEvent, T>;
+  ondragexitcapture?: EventHandler<DragEvent, T>;
+  "on:dragleave"?: EventHandler<DragEvent, T>;
+  ondragleave?: EventHandler<DragEvent, T>;
+  ondragleavecapture?: EventHandler<DragEvent, T>;
+  "on:dragover"?: EventHandler<DragEvent, T>;
+  ondragover?: EventHandler<DragEvent, T>;
+  ondragovercapture?: EventHandler<DragEvent, T>;
+  "on:dragstart"?: EventHandler<DragEvent, T>;
+  ondragstart?: EventHandler<DragEvent, T>;
+  ondragstartcapture?: EventHandler<DragEvent, T>;
+  "on:drop"?: EventHandler<DragEvent, T>;
+  ondrop?: EventHandler<DragEvent, T>;
+  ondropcapture?: EventHandler<DragEvent, T>;
+  "on:mousedown"?: EventHandler<MouseEvent, T>;
+  onmousedown?: EventHandler<MouseEvent, T>;
+  onmousedowncapture?: EventHandler<MouseEvent, T>;
+  "on:mouseenter"?: EventHandler<MouseEvent, T>;
+  onmouseenter?: EventHandler<MouseEvent, T>;
+  "on:mouseleave"?: EventHandler<MouseEvent, T>;
+  onmouseleave?: EventHandler<MouseEvent, T>;
+  "on:mousemove"?: EventHandler<MouseEvent, T>;
+  onmousemove?: EventHandler<MouseEvent, T>;
+  onmousemovecapture?: EventHandler<MouseEvent, T>;
+  "on:mouseout"?: EventHandler<MouseEvent, T>;
+  onmouseout?: EventHandler<MouseEvent, T>;
+  onmouseoutcapture?: EventHandler<MouseEvent, T>;
+  "on:mouseover"?: EventHandler<MouseEvent, T>;
+  onmouseover?: EventHandler<MouseEvent, T>;
+  onmouseovercapture?: EventHandler<MouseEvent, T>;
+  "on:mouseup"?: EventHandler<MouseEvent, T>;
+  onmouseup?: EventHandler<MouseEvent, T>;
+  onmouseupcapture?: EventHandler<MouseEvent, T>;
+  // Selection events
+  "on:select"?: EventHandler<Event, T>;
+  onselect?: EventHandler<Event, T>;
+  onselectcapture?: EventHandler<Event, T>;
+  "on:selectionchange"?: EventHandler<Event, T>;
+  onselectionchange?: EventHandler<Event, T>;
+  onselectionchangecapture?: EventHandler<Event, T>;
+  "on:selectstart"?: EventHandler<Event, T>;
+  onselectstart?: EventHandler<Event, T>;
+  onselectstartcapture?: EventHandler<Event, T>;
   // Touch events
-  "on:touchstart"?: (e: TouchEvent) => void;
-  "ontouchstart"?: (e: TouchEvent) => void;
-  "on:touchend"?: (e: TouchEvent) => void;
-  "ontouchend"?: (e: TouchEvent) => void;
-  "on:touchmove"?: (e: TouchEvent) => void;
-  "ontouchmove"?: (e: TouchEvent) => void;
-  "on:touchcancel"?: (e: TouchEvent) => void;
-  "ontouchcancel"?: (e: TouchEvent) => void;
+  "on:touchcancel"?: EventHandler<TouchEvent, T>;
+  ontouchcancel?: EventHandler<TouchEvent, T>;
+  ontouchcancelcapture?: EventHandler<TouchEvent, T>;
+  "on:touchend"?: EventHandler<TouchEvent, T>;
+  ontouchend?: EventHandler<TouchEvent, T>;
+  ontouchendcapture?: EventHandler<TouchEvent, T>;
+  "on:touchmove"?: EventHandler<TouchEvent, T>;
+  ontouchmove?: EventHandler<TouchEvent, T>;
+  ontouchmovecapture?: EventHandler<TouchEvent, T>;
+  "on:touchstart"?: EventHandler<TouchEvent, T>;
+  ontouchstart?: EventHandler<TouchEvent, T>;
+  ontouchstartcapture?: EventHandler<TouchEvent, T>;
+  // Pointer events
+  "on:gotpointercapture"?: EventHandler<PointerEvent, T>;
+  ongotpointercapture?: EventHandler<PointerEvent, T>;
+  ongotpointercapturecapture?: EventHandler<PointerEvent, T>;
+  "on:pointercancel"?: EventHandler<PointerEvent, T>;
+  onpointercancel?: EventHandler<PointerEvent, T>;
+  onpointercancelcapture?: EventHandler<PointerEvent, T>;
+  "on:pointerdown"?: EventHandler<PointerEvent, T>;
+  onpointerdown?: EventHandler<PointerEvent, T>;
+  onpointerdowncapture?: EventHandler<PointerEvent, T>;
+  "on:pointerenter"?: EventHandler<PointerEvent, T>;
+  onpointerenter?: EventHandler<PointerEvent, T>;
+  onpointerentercapture?: EventHandler<PointerEvent, T>;
+  "on:pointerleave"?: EventHandler<PointerEvent, T>;
+  onpointerleave?: EventHandler<PointerEvent, T>;
+  onpointerleavecapture?: EventHandler<PointerEvent, T>;
+  "on:pointermove"?: EventHandler<PointerEvent, T>;
+  onpointermove?: EventHandler<PointerEvent, T>;
+  onpointermovecapture?: EventHandler<PointerEvent, T>;
+  "on:pointerout"?: EventHandler<PointerEvent, T>;
+  onpointerout?: EventHandler<PointerEvent, T>;
+  onpointeroutcapture?: EventHandler<PointerEvent, T>;
+  "on:pointerover"?: EventHandler<PointerEvent, T>;
+  onpointerover?: EventHandler<PointerEvent, T>;
+  onpointerovercapture?: EventHandler<PointerEvent, T>;
+  "on:pointerup"?: EventHandler<PointerEvent, T>;
+  onpointerup?: EventHandler<PointerEvent, T>;
+  onpointerupcapture?: EventHandler<PointerEvent, T>;
+  "on:lostpointercapture"?: EventHandler<PointerEvent, T>;
+  onlostpointercapture?: EventHandler<PointerEvent, T>;
+  onlostpointercapturecapture?: EventHandler<PointerEvent, T>;
+  // Gamepad events
+  "on:gamepadconnected"?: EventHandler<GamepadEvent, T>;
+  ongamepadconnected?: EventHandler<GamepadEvent, T>;
+  "on:gamepaddisconnected"?: EventHandler<GamepadEvent, T>;
+  ongamepaddisconnected?: EventHandler<GamepadEvent, T>;
+  // Scroll and resize events
+  "on:scroll"?: EventHandler<UIEvent, T>;
+  onscroll?: EventHandler<UIEvent, T>;
+  onscrollcapture?: EventHandler<UIEvent, T>;
+  "on:scrollend"?: EventHandler<UIEvent, T>;
+  onscrollend?: EventHandler<UIEvent, T>;
+  onscrollendcapture?: EventHandler<UIEvent, T>;
+  "on:resize"?: EventHandler<UIEvent, T>;
+  onresize?: EventHandler<UIEvent, T>;
+  onresizecapture?: EventHandler<UIEvent, T>;
+  // Wheel events
+  "on:wheel"?: EventHandler<WheelEvent, T>;
+  onwheel?: EventHandler<WheelEvent, T>;
+  onwheelcapture?: EventHandler<WheelEvent, T>;
+  // Animation events
+  "on:animationstart"?: EventHandler<AnimationEvent, T>;
+  onanimationstart?: EventHandler<AnimationEvent, T>;
+  onanimationstartcapture?: EventHandler<AnimationEvent, T>;
+  "on:animationend"?: EventHandler<AnimationEvent, T>;
+  onanimationend?: EventHandler<AnimationEvent, T>;
+  onanimationendcapture?: EventHandler<AnimationEvent, T>;
+  "on:animationiteration"?: EventHandler<AnimationEvent, T>;
+  onanimationiteration?: EventHandler<AnimationEvent, T>;
+  onanimationiterationcapture?: EventHandler<AnimationEvent, T>;
+  // Transition events
+  "on:transitionstart"?: EventHandler<TransitionEvent, T>;
+  ontransitionstart?: EventHandler<TransitionEvent, T>;
+  ontransitionstartcapture?: EventHandler<TransitionEvent, T>;
+  "on:transitionrun"?: EventHandler<TransitionEvent, T>;
+  ontransitionrun?: EventHandler<TransitionEvent, T>;
+  ontransitionruncapture?: EventHandler<TransitionEvent, T>;
+  "on:transitionend"?: EventHandler<TransitionEvent, T>;
+  ontransitionend?: EventHandler<TransitionEvent, T>;
+  ontransitionendcapture?: EventHandler<TransitionEvent, T>;
+  "on:transitioncancel"?: EventHandler<TransitionEvent, T>;
+  ontransitioncancel?: EventHandler<TransitionEvent, T>;
+  ontransitioncancelcapture?: EventHandler<TransitionEvent, T>;
+  // Svelte transition events
+  "on:outrostart"?: EventHandler<CustomEvent<null>, T>;
+  onoutrostart?: EventHandler<CustomEvent<null>, T>;
+  onoutrostartcapture?: EventHandler<CustomEvent<null>, T>;
+  "on:outroend"?: EventHandler<CustomEvent<null>, T>;
+  onoutroend?: EventHandler<CustomEvent<null>, T>;
+  onoutroendcapture?: EventHandler<CustomEvent<null>, T>;
+  "on:introstart"?: EventHandler<CustomEvent<null>, T>;
+  onintrostart?: EventHandler<CustomEvent<null>, T>;
+  onintrostartcapture?: EventHandler<CustomEvent<null>, T>;
+  "on:introend"?: EventHandler<CustomEvent<null>, T>;
+  onintroend?: EventHandler<CustomEvent<null>, T>;
+  onintroendcapture?: EventHandler<CustomEvent<null>, T>;
+  // Message events
+  "on:message"?: EventHandler<MessageEvent, T>;
+  onmessage?: EventHandler<MessageEvent, T>;
+  onmessagecapture?: EventHandler<MessageEvent, T>;
+  "on:messageerror"?: EventHandler<MessageEvent, T>;
+  onmessageerror?: EventHandler<MessageEvent, T>;
+  onmessageerrorcapture?: EventHandler<MessageEvent, T>;
+  // Document events
+  "on:visibilitychange"?: EventHandler<Event, T>;
+  onvisibilitychange?: EventHandler<Event, T>;
+  onvisibilitychangecapture?: EventHandler<Event, T>;
+  // Other global events
+  "on:beforematch"?: EventHandler<Event, T>;
+  onbeforematch?: EventHandler<Event, T>;
+  onbeforematchcapture?: EventHandler<Event, T>;
+  "on:cancel"?: EventHandler<Event, T>;
+  oncancel?: EventHandler<Event, T>;
+  oncancelcapture?: EventHandler<Event, T>;
+  "on:close"?: EventHandler<Event, T>;
+  onclose?: EventHandler<Event, T>;
+  onclosecapture?: EventHandler<Event, T>;
+  "on:fullscreenchange"?: EventHandler<Event, T>;
+  onfullscreenchange?: EventHandler<Event, T>;
+  onfullscreenchangecapture?: EventHandler<Event, T>;
+  "on:fullscreenerror"?: EventHandler<Event, T>;
+  onfullscreenerror?: EventHandler<Event, T>;
+  onfullscreenerrorcapture?: EventHandler<Event, T>;
 };
 
 type AuroButtonProps = {
@@ -318,8 +601,8 @@ type AuroButtonProps = {
   variant?: "primary" | "secondary" | "tertiary" | "ghost" | "flat";
 
   /** 【myapp-button】 Fired on activation. */
-  "on:click"?: (e: CustomEvent<any>) => void;
-  "onclick"?: (e: CustomEvent<any>) => void;
+  "on:click"?: EventHandler<CustomEvent<any>, HTMLElement>;
+  "onclick"?: EventHandler<CustomEvent<any>, HTMLElement>;
 };
 
 type AuroInputProps = {
@@ -346,7 +629,7 @@ export type CustomElements = {
    * - **loader** - The loading indicator.
    * - **text** - The button label text.
    */
-  "myapp-button": Nullable<Omit<AuroButtonProps, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof AuroButtonProps> & Omit<BaseEvents, keyof AuroButtonProps>>;
+  "myapp-button": Nullable<Omit<AuroButtonProps, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof AuroButtonProps> & Omit<BaseEvents<HTMLElement>, keyof AuroButtonProps>>;
 
   /**
    * A text input field with built-in validation.
@@ -356,7 +639,7 @@ export type CustomElements = {
    * ### **Slots:**
    *  - **label** - The field label.
    */
-  "legacy-input": Nullable<Omit<AuroInputProps, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof AuroInputProps> & Omit<BaseEvents, keyof AuroInputProps>>;
+  "legacy-input": Nullable<Omit<AuroInputProps, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof AuroInputProps> & Omit<BaseEvents<HTMLElement>, keyof AuroInputProps>>;
 };
 
 declare global {

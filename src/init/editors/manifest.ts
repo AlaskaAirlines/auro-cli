@@ -578,18 +578,18 @@ const SVELTE_GLOBAL_MEMBERS =
   "  tabindex?: number;\n";
 
 /**
- * Splice the standard ARIA / `data-*` global attributes ({@link GLOBAL_ARIA_ATTRS})
- * into a generated file's `BaseProps` block, immediately after its opening brace —
- * mirroring how `NATIVE_DOM_EVENTS` is folded into `BaseEvents`. Pass
- * `svelteGlobals: true` for the Svelte target, whose `BaseProps` also lacks the
- * lowercase HTML globals ({@link SVELTE_GLOBAL_MEMBERS} — `role`, `tabindex`); the
- * JSX tool already emits those, so pass `svelteGlobals: false` there to avoid
+ * Splices the standard ARIA and `data-*` global attributes ({@link GLOBAL_ARIA_ATTRS})
+ * into a generated file's `BaseProps` block, immediately after its opening brace,
+ * mirroring how `SVELTE_NATIVE_EVENTS` (svelteTypes.ts) is folded into `BaseEvents`.
+ * Pass `svelteGlobals: true` for the Svelte target, whose `BaseProps` also lacks
+ * the lowercase HTML globals `role` and `tabindex` ({@link SVELTE_GLOBAL_MEMBERS}).
+ * The JSX tool already emits those, so pass `svelteGlobals: false` there to avoid
  * duplicate members.
  *
- * Throws if the `BaseProps` opening is absent (e.g. an upstream reflow of the
- * community tool) rather than returning the string unchanged — a silent no-op
- * would ship element types that reject `aria-*`, so we surface the drift as a
- * loud, test-caught failure, matching `globalizeSvelteNamespace`'s convention.
+ * @throws If the `BaseProps` opening is absent, for example after an upstream
+ *   reflow of the community tool. Returning the string unchanged would ship
+ *   element types that reject `aria-*`, so the drift fails loudly in tests
+ *   instead, matching `globalizeSvelteNamespace`.
  */
 export function injectGlobalAttributes(
   contents: string,
@@ -934,7 +934,7 @@ const JSX_ELEMENT_TYPE =
 /**
  * `Partial<T>` that also accepts `null` and an explicit `undefined` for each
  * member, the rule the Auro team settled on: a prop takes `null | undefined`,
- * matching the Svelte output ({@link NULLABLE_TYPE}). The tool's `Partial<…>`
+ * matching the Svelte output (`Nullable` in {@link SVELTE_PREAMBLE}). The tool's `Partial<…>`
  * element types make a prop optional but not `| undefined`, so under
  * `exactOptionalPropertyTypes` a common `prop={maybeUndefined}` is rejected, and
  * `null`, the usual "no value", never compiled. Declared once, just before
@@ -1345,8 +1345,28 @@ function parameterizeEventTypes(contents: string): string {
  * `JSX.CSSProperties` only, but Svelte markup writes `style="color: red"`, and it
  * names a global `JSX` namespace that Svelte 5 does not provide. Both now avoid
  * `JSX`; `style` accepts a string or an object.
+ *
+ * `class`, `dir`, and `translate` are widened to what Svelte's own
+ * `HTMLAttributes` accepts, so a wrapper can spread those props onto an element:
+ *
+ * - `class`: Svelte 5 also takes arrays and objects (`class={["x", active &&
+ *   "y"]}`), which it passes to clsx. See {@link SVELTE_PREAMBLE}'s `ClassValue`.
+ * - `dir`: `"auto"` is valid HTML.
+ * - `translate`: the empty string is valid HTML and means `"yes"`.
  */
 const SVELTE_BASE_PROP_FIXES: readonly { from: string; to: string }[] = [
+  {
+    from: "  class?: string;\n",
+    to: "  class?: ClassValue;\n",
+  },
+  {
+    from: '  dir?: "ltr" | "rtl";\n',
+    to: '  dir?: "ltr" | "rtl" | "auto";\n',
+  },
+  {
+    from: '  translate?: "yes" | "no";\n',
+    to: '  translate?: "yes" | "no" | "";\n',
+  },
   {
     from: "  style?: JSX.CSSProperties;\n",
     to: "  style?: string | Record<string, any>;\n",
@@ -1366,7 +1386,8 @@ const SVELTE_BASE_PROP_FIXES: readonly { from: string; to: string }[] = [
  * markup uses the lowercase HTML names, so these are the lowercase entries of
  * {@link JSX_MISSING_GLOBALS} (the camelCase and React-only ones are dropped),
  * plus the popover trio, which the Svelte tool lacks entirely (the JSX tool
- * already emits them).
+ * already emits them). {@link adaptSvelteBaseProps} declares them together with
+ * {@link SVELTE_ONLY_GLOBALS}.
  */
 const SVELTE_MISSING_GLOBALS: readonly GlobalMember[] = [
   ...JSX_MISSING_GLOBALS.filter(({ name }) => name === name.toLowerCase()),
@@ -1388,56 +1409,186 @@ const SVELTE_MISSING_GLOBALS: readonly GlobalMember[] = [
 ];
 
 /**
- * Matches each element entry after the Svelte collision override:
- * `Partial<Omit<NameProps, keyof BaseProps> & BaseProps & Omit<BaseEvents,
- * keyof NameProps>>`.
+ * Global attributes and element bindings Svelte's `HTMLAttributes` types on every
+ * element that neither tool emits, typed as Svelte types them. Svelte supports
+ * these bindings on any element, so without them svelte-check rejects
+ * `bind:clientWidth={width}` on an Auro element. `bind:innerHTML`,
+ * `bind:innerText`, and `bind:textContent` also need `contenteditable`, which the
+ * Svelte compiler enforces.
  */
-const SVELTE_ELEMENT_TYPE =
-  /Partial<Omit<(\w+)Props, keyof BaseProps> & BaseProps & Omit<BaseEvents, keyof \1Props>>/g;
+const SVELTE_ONLY_GLOBALS: readonly GlobalMember[] = [
+  {
+    name: "autocapitalize",
+    doc: "How text typed into the element is capitalized on virtual keyboards.",
+    type: '"characters" | "off" | "on" | "none" | "sentences" | "words"',
+  },
+  {
+    name: "autocorrect",
+    doc: "Whether the browser corrects spelling as the user types.",
+    type: '"on" | "off" | ""',
+  },
+  {
+    name: "writingsuggestions",
+    doc: "Whether the browser offers writing suggestions for the element's content.",
+    type: 'boolean | "true" | "false"',
+  },
+  {
+    name: "itemid",
+    doc: "The global identifier of a microdata item.",
+    type: "string",
+  },
+  {
+    name: "itemprop",
+    doc: "Adds a microdata property to an item.",
+    type: "string",
+  },
+  {
+    name: "itemref",
+    doc: "IDs of elements elsewhere in the document that hold more properties of this microdata item.",
+    type: "string",
+  },
+  {
+    name: "itemscope",
+    doc: "Creates a microdata item.",
+    type: "boolean",
+  },
+  {
+    name: "itemtype",
+    doc: "The URL of the vocabulary that defines the microdata item's properties.",
+    type: "string",
+  },
+  {
+    name: '"bind:clientWidth"',
+    doc: "Binds the element's `clientWidth` (read-only).",
+    type: "number",
+  },
+  {
+    name: '"bind:clientHeight"',
+    doc: "Binds the element's `clientHeight` (read-only).",
+    type: "number",
+  },
+  {
+    name: '"bind:offsetWidth"',
+    doc: "Binds the element's `offsetWidth` (read-only).",
+    type: "number",
+  },
+  {
+    name: '"bind:offsetHeight"',
+    doc: "Binds the element's `offsetHeight` (read-only).",
+    type: "number",
+  },
+  {
+    name: '"bind:contentRect"',
+    doc: "Binds the element's content rectangle from a `ResizeObserver` (read-only).",
+    type: "DOMRectReadOnly",
+  },
+  {
+    name: '"bind:contentBoxSize"',
+    doc: "Binds the element's content box size from a `ResizeObserver` (read-only).",
+    type: "ResizeObserverSize[]",
+  },
+  {
+    name: '"bind:borderBoxSize"',
+    doc: "Binds the element's border box size from a `ResizeObserver` (read-only).",
+    type: "ResizeObserverSize[]",
+  },
+  {
+    name: '"bind:devicePixelContentBoxSize"',
+    doc: "Binds the element's content box size in device pixels from a `ResizeObserver` (read-only).",
+    type: "ResizeObserverSize[]",
+  },
+  {
+    name: '"bind:focused"',
+    doc: "Binds whether the element has focus (read-only).",
+    type: "boolean",
+  },
+  {
+    name: '"bind:innerHTML"',
+    doc: "Binds the element's `innerHTML`. The element must be `contenteditable`.",
+    type: "string",
+  },
+  {
+    name: '"bind:innerText"',
+    doc: "Binds the element's `innerText`. The element must be `contenteditable`.",
+    type: "string",
+  },
+  {
+    name: '"bind:textContent"',
+    doc: "Binds the element's `textContent`. The element must be `contenteditable`.",
+    type: "string",
+  },
+];
 
 /**
- * `Partial<T>` that also accepts `null` (and an explicit `undefined`) for each
- * member. In Svelte `null` is the normal way to say "no value": Svelte's own
- * attribute types allow it (`id?: string | undefined | null`), and at runtime it
- * sets the property to `null` when the element has one and removes the attribute
- * when it does not. The tool's `Partial<…>` allowed only `undefined`, so
- * `<auro-input error={message}>` with `message: string | null` was rejected.
- * Declared once, just before `BaseProps`, and used by every Svelte element type.
+ * Matches each element entry after the Svelte collision override:
+ * `Partial<Omit<NameProps, keyof BaseProps> & BaseProps & Omit<BaseEvents<Element>,
+ * keyof NameProps>>`, capturing the class-name stem and the `BaseEvents<Element>`
+ * reference (the type argument is optional, so the tool's own form still matches).
  */
-const NULLABLE_TYPE = `/**
+const SVELTE_ELEMENT_TYPE =
+  /Partial<Omit<(\w+)Props, keyof BaseProps> & BaseProps & Omit<(BaseEvents(?:<[^<>]+>)?), keyof \1Props>>/g;
+
+/**
+ * Types declared once, just before `BaseProps`:
+ *
+ * - `Nullable<T>`: `Partial<T>` that also accepts `null` (and an explicit
+ *   `undefined`) for each member, used by every Svelte element type. In Svelte
+ *   `null` is the normal way to say "no value": Svelte's own attribute types
+ *   allow it (`id?: string | undefined | null`), and at runtime it sets the
+ *   property to `null` when the element has one and removes the attribute when
+ *   it does not. The tool's `Partial<…>` allowed only `undefined`, so
+ *   `<auro-input error={message}>` with `message: string | null` was rejected.
+ * - `ClassValue`: what the `class` attribute accepts. Svelte 5 passes an array or
+ *   object `class` value to clsx, so this is clsx's own `ClassValue`, which also
+ *   accepts every value Svelte's `ClassValue` does. Declared here rather than
+ *   imported from `svelte/elements` for the reason given at `SVELTE_NATIVE_EVENTS`
+ *   in svelteTypes.ts.
+ */
+const SVELTE_PREAMBLE = `/**
  * \`Partial<T>\` that also accepts \`null\` for each member, as Svelte's own
  * attribute types do.
  */
 type Nullable<T> = { [K in keyof T]?: T[K] | null | undefined };
 
+/**
+ * A \`class\` value: a string, or the arrays and objects Svelte 5 combines into
+ * one with clsx.
+ */
+type ClassValue = ClassValue[] | Record<string, any> | string | number | bigint | boolean | null | undefined;
+
 `;
 
 /**
  * Correct the Svelte tool's global attribute types: let `style` take a string,
- * declare the globals it omits as `AddedGlobals`, mapped so a component's own
+ * widen `class`, `dir`, and `translate` ({@link SVELTE_BASE_PROP_FIXES}),
+ * declare the globals and bindings it omits as `AddedGlobals`, mapped so a component's own
  * declaration of the same name wins (see {@link declareAddedGlobals}), and map each
- * element with {@link NULLABLE_TYPE} so a prop accepts `null`. Run it on
+ * element with `Nullable` ({@link SVELTE_PREAMBLE}) so a prop accepts `null`. Run it on
  * the tool's output *after* the collision override has rewritten the element
  * types, since it extends that mapping. Additive, and throws on drift like
  * {@link adaptJsxBaseProps}.
  */
 export function adaptSvelteBaseProps(contents: string): string {
   const fixed = applyBaseFixes(contents, SVELTE_BASE_PROP_FIXES, "Svelte");
-  const declared = declareAddedGlobals(fixed, SVELTE_MISSING_GLOBALS, "Svelte");
+  const declared = declareAddedGlobals(
+    fixed,
+    [...SVELTE_MISSING_GLOBALS, ...SVELTE_ONLY_GLOBALS],
+    "Svelte",
+  );
 
   const elementEntries = declared.match(/": Partial</g)?.length ?? 0;
   let rewritten = 0;
   const mapped = declared.replace(
     SVELTE_ELEMENT_TYPE,
-    (_match, props: string) => {
+    (_match, props: string, events: string) => {
       rewritten += 1;
-      return `Nullable<Omit<${props}Props, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof ${props}Props> & Omit<BaseEvents, keyof ${props}Props>>`;
+      return `Nullable<Omit<${props}Props, keyof BaseProps> & BaseProps & Omit<AddedGlobals, keyof ${props}Props> & Omit<${events}, keyof ${props}Props>>`;
     },
   );
   if (rewritten !== elementEntries) {
     throw baseDrift(
       "Svelte",
-      "element types in the form `Partial<Omit<NameProps, keyof BaseProps> & BaseProps & Omit<BaseEvents, keyof NameProps>>`",
+      "element types in the form `Partial<Omit<NameProps, keyof BaseProps> & BaseProps & Omit<BaseEvents<Element>, keyof NameProps>>`",
     );
   }
 
@@ -1445,5 +1596,5 @@ export function adaptSvelteBaseProps(contents: string): string {
   if (!open) {
     throw baseDrift("Svelte", "a recognizable `type BaseProps = { … }` block");
   }
-  return `${mapped.slice(0, open.index)}${NULLABLE_TYPE}${mapped.slice(open.index)}`;
+  return `${mapped.slice(0, open.index)}${SVELTE_PREAMBLE}${mapped.slice(open.index)}`;
 }
