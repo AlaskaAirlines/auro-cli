@@ -1,14 +1,15 @@
 import { createConditionTagPlugin } from "./conditionTagPlugin.mjs";
 
 /**
- * Promote a `@relevantWhen` JSDoc tag into a CEM `relevantWhen` field.
+ * Creates an analyzer plugin that promotes a `@relevantWhen` JSDoc tag into a
+ * CEM `relevantWhen` field.
  *
  * Some properties only have an effect in a particular mode, such as bib placement
  * options that only apply when the element renders as a dropdown. This plugin
  * reads `@relevantWhen <booleanProperty>` from a property's JSDoc and writes it
  * onto the property's field and attribute entries, meaning the property only
  * applies while that boolean property on the same element is `true`
- * (e.g. `@relevantWhen isDropdown` → `"relevantWhen": "isDropdown"`). Comparisons
+ * (for example, `@relevantWhen isDropdown` → `"relevantWhen": "isDropdown"`). Comparisons
  * and conditions joined with only `&&` or only `||` work too, for example
  * `@relevantWhen size !== 'xs' && size !== 'sm'`; see `createConditionTagPlugin`
  * for every supported form.

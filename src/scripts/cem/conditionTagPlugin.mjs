@@ -45,7 +45,7 @@ const formatLiteral = (value) => {
 };
 
 /**
- * Parses one clause such as `isDropdown`, `!noValidate` or `layout === 'snowflake'`.
+ * Parses one clause, such as `isDropdown`, `!noValidate`, or `layout === 'snowflake'`.
  * @param {string} text - The clause text.
  * @returns {{ property: string, negated?: boolean, operator?: string, value?: unknown } | undefined} The parsed clause, or undefined when it is malformed.
  */
@@ -124,7 +124,7 @@ const splitClauses = (text) => {
  * hold) or only `||` (at least one must hold), such as
  * `href && size !== 'xs' && size !== 'sm'` or `autoplay || autoScroll`.
  * @param {string} text - The condition text.
- * @param {string[]} [keywords] - Values that are only valid on their own, such as `always`.
+ * @param {string[]} [keywords] - The values, such as `always`, that are valid only as the whole condition. This function rejects them in every clause, even on their own, so callers check for a lone keyword first.
  * @returns {{ operator?: "&&" | "||", clauses: Array<NonNullable<ReturnType<typeof parseClause>>> } | { error: string }}
  *   The operator and parsed clauses, or why the condition can't be understood.
  */
@@ -165,7 +165,8 @@ const formatClause = (clause) => {
 
 /**
  * Formats a parsed condition the way it is written to the manifest: strict
- * operators, single-quoted strings, and clauses joined with ` && ` or ` || `.
+ * operators, strings in single quotes (double quotes when the string contains a
+ * single quote), and clauses joined with ` && ` or ` || `.
  * @param {{ operator?: "&&" | "||", clauses: Array<NonNullable<ReturnType<typeof parseClause>>> }} condition - The parsed condition.
  * @returns {string} The normalized condition.
  */
@@ -212,7 +213,7 @@ const checkType = (condition, typeText) => {
 };
 
 /**
- * Build a Custom Elements Manifest analyzer plugin for a JSDoc tag whose value
+ * Creates a Custom Elements Manifest analyzer plugin for a JSDoc tag whose value
  * is a condition on another property of the same element, such as
  * `@requiredWhen isDropdown`.
  *
@@ -221,9 +222,9 @@ const checkType = (condition, typeText) => {
  * or with only `||` (at least one must hold), for example
  * `@relevantWhen autoplay || autoScroll`. Each clause takes one of these forms:
  *
- * - `prop` – a boolean property is true, for example `@relevantWhen isDropdown`.
- * - `!prop` – a boolean property is false, for example `@relevantWhen !noValidate`.
- * - `prop === value` / `prop !== value` – a property does or does not equal a
+ * - `prop`: a boolean property is true, for example `@relevantWhen isDropdown`.
+ * - `!prop`: a boolean property is false, for example `@relevantWhen !noValidate`.
+ * - `prop === value` / `prop !== value`: a property does or does not equal a
  * value, for example `@relevantWhen layout === 'snowflake'`. The value can be a
  * quoted or bare string, a number, `true`, `false`, `null`, or `undefined`. A
  * quoted value can't contain its own quote character, and an `&&` or `||` inside
@@ -241,13 +242,15 @@ const checkType = (condition, typeText) => {
  * `@slot label - The label content. {@requiredWhen isDropdown}` or
  * `@csspart link - The link. {@relevantWhen type === 'cta'}`. The inline tag is
  * removed from the entry's CEM description and its value is written to a field
- * of the same name on the entry. Each clause is normalized to strict operators
- * and single-quoted strings, and clauses are joined with ` && ` or ` || `, in
+ * of the same name on the entry. Each clause is written with one space around
+ * its operator and strings in single quotes (double quotes when the string
+ * contains a single quote), and clauses are joined with ` && ` or ` || `, in
  * the order they were written.
  *
  * A condition that can't be understood, such as an unknown clause, an unclosed
- * quote, a mix of `&&` and `||`, or parentheses, fails the analysis with an error naming the module, element,
- * entry, and text, so a wrong or missing condition never ships in a manifest.
+ * quote, a mix of `&&` and `||`, or parentheses, fails the analysis with an
+ * error naming the module, element, entry, and text, so an unreadable or empty
+ * condition never ships in a manifest.
  *
  * `keywords` lists extra values that are accepted as-is, such as `always`. A
  * keyword must be the whole condition. Once inheritance has been applied, each
