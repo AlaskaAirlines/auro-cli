@@ -71,30 +71,41 @@ const parseClause = (text) => {
   };
 };
 
+const MIXED_ERROR =
+  'it mixes "&&" and "||", which is not supported; split it into separate conditions, or simplify it so it uses only "&&" or only "||"';
+
 /**
- * Splits a condition on the `&&` operators that are outside quoted values.
+ * Splits a condition on the `&&` or `||` operators that are outside quoted values.
  * @param {string} text - The condition text.
- * @returns {{ parts: string[] } | { error: string }} The clause texts, or why the condition can't be split.
+ * @returns {{ operator?: "&&" | "||", parts: string[] } | { error: string }}
+ *   The operator joining the clauses (none for a single clause) and the clause
+ *   texts, or why the condition can't be split.
  */
 const splitClauses = (text) => {
   const parts = [];
+  let operator;
   let quote;
   let start = 0;
 
   for (let i = 0; i < text.length; i += 1) {
     const char = text[i];
+    const pair = text.slice(i, i + 2);
     if (quote) {
       if (char === quote) {
         quote = undefined;
       }
     } else if (char === "'" || char === '"') {
       quote = char;
-    } else if (text.startsWith("||", i)) {
+    } else if (char === "(" || char === ")") {
       return {
         error:
-          '"||" is not supported; write the condition with "&&" only, or describe the alternatives in the description',
+          'parentheses are not supported; split it into separate conditions, or simplify it so it uses only "&&" or only "||"',
       };
-    } else if (text.startsWith("&&", i)) {
+    } else if (pair === "&&" || pair === "||") {
+      if (operator && operator !== pair) {
+        return { error: MIXED_ERROR };
+      }
+      operator = pair;
       parts.push(text.slice(start, i).trim());
       start = i + 2;
       i += 1;
@@ -105,16 +116,17 @@ const splitClauses = (text) => {
     return { error: `it has a ${quote} quote with no closing ${quote}` };
   }
   parts.push(text.slice(start).trim());
-  return { parts };
+  return { operator, parts };
 };
 
 /**
- * Parses a condition: one clause, or several joined with `&&`, such as
- * `href && size !== 'xs' && size !== 'sm'`.
+ * Parses a condition: one clause, or several joined with only `&&` (all must
+ * hold) or only `||` (at least one must hold), such as
+ * `href && size !== 'xs' && size !== 'sm'` or `autoplay || autoScroll`.
  * @param {string} text - The condition text.
  * @param {string[]} [keywords] - Values that are only valid on their own, such as `always`.
- * @returns {{ clauses: Array<NonNullable<ReturnType<typeof parseClause>>> } | { error: string }}
- *   The parsed clauses, or why the condition can't be understood.
+ * @returns {{ operator?: "&&" | "||", clauses: Array<NonNullable<ReturnType<typeof parseClause>>> } | { error: string }}
+ *   The operator and parsed clauses, or why the condition can't be understood.
  */
 export const parseCondition = (text, keywords = []) => {
   if (!text) {
@@ -129,7 +141,7 @@ export const parseCondition = (text, keywords = []) => {
   const clauses = [];
   for (const part of split.parts) {
     if (!part) {
-      return { error: '"&&" needs a clause on each side' };
+      return { error: `"${split.operator}" needs a clause on each side` };
     }
     if (keywords.includes(part)) {
       return { error: `"${part}" can't be combined with other clauses` };
@@ -141,7 +153,7 @@ export const parseCondition = (text, keywords = []) => {
     clauses.push(clause);
   }
 
-  return { clauses };
+  return { operator: split.operator, clauses };
 };
 
 const formatClause = (clause) => {
@@ -152,13 +164,13 @@ const formatClause = (clause) => {
 };
 
 /**
- * Formats parsed clauses the way they are written to the manifest: strict
- * operators, single-quoted strings, and clauses joined with ` && `.
- * @param {Array<NonNullable<ReturnType<typeof parseClause>>>} clauses - The parsed clauses.
+ * Formats a parsed condition the way it is written to the manifest: strict
+ * operators, single-quoted strings, and clauses joined with ` && ` or ` || `.
+ * @param {{ operator?: "&&" | "||", clauses: Array<NonNullable<ReturnType<typeof parseClause>>> }} condition - The parsed condition.
  * @returns {string} The normalized condition.
  */
-export const formatCondition = (clauses) =>
-  clauses.map(formatClause).join(" && ");
+export const formatCondition = ({ operator, clauses }) =>
+  clauses.map(formatClause).join(` ${operator} `);
 
 /**
  * Checks one clause against the CEM type text of the property it references.
@@ -204,20 +216,22 @@ const checkType = (condition, typeText) => {
  * is a condition on another property of the same element, such as
  * `@requiredWhen isDropdown`.
  *
- * A condition is one clause, or several clauses joined with `&&`, all of which
- * must hold, for example `@relevantWhen href && size !== 'xs' && size !== 'sm'`.
- * Each clause takes one of these forms:
+ * A condition is one clause, or several clauses joined with only `&&` (all
+ * must hold), for example `@relevantWhen href && size !== 'xs' && size !== 'sm'`,
+ * or with only `||` (at least one must hold), for example
+ * `@relevantWhen autoplay || autoScroll`. Each clause takes one of these forms:
  *
  * - `prop` – a boolean property is true, for example `@relevantWhen isDropdown`.
  * - `!prop` – a boolean property is false, for example `@relevantWhen !noValidate`.
  * - `prop === value` / `prop !== value` – a property does or does not equal a
  * value, for example `@relevantWhen layout === 'snowflake'`. The value can be a
  * quoted or bare string, a number, `true`, `false`, `null`, or `undefined`. A
- * quoted value can't contain its own quote character.
+ * quoted value can't contain its own quote character, and an `&&` or `||` inside
+ * one doesn't split the condition.
  *
- * `||` and parentheses aren't supported. Every consumer of the manifest (the docs
- * site, `docs/api.md`, api-diff) then only has to read a flat list of clauses
- * that all must hold, and a `|` can't break the Markdown table in `docs/api.md`.
+ * Mixing `&&` and `||` in one condition, and parentheses, aren't supported, so
+ * every consumer of the manifest (the docs site, `docs/api.md`, api-diff) only
+ * reads a flat list of clauses joined by one operator, with no precedence rules.
  *
  * On a property, the tag is a block tag. Its value is written to a CEM field of
  * the same name on the property's field and attribute entries, for example
@@ -228,11 +242,11 @@ const checkType = (condition, typeText) => {
  * `@csspart link - The link. {@relevantWhen type === 'cta'}`. The inline tag is
  * removed from the entry's CEM description and its value is written to a field
  * of the same name on the entry. Each clause is normalized to strict operators
- * and single-quoted strings, and clauses are joined with ` && `, in the order
- * they were written.
+ * and single-quoted strings, and clauses are joined with ` && ` or ` || `, in
+ * the order they were written.
  *
  * A condition that can't be understood, such as an unknown clause, an unclosed
- * quote, or `||`, fails the analysis with an error naming the module, element,
+ * quote, a mix of `&&` and `||`, or parentheses, fails the analysis with an error naming the module, element,
  * entry, and text, so a wrong or missing condition never ships in a manifest.
  *
  * `keywords` lists extra values that are accepted as-is, such as `always`. A
@@ -253,7 +267,7 @@ const checkType = (condition, typeText) => {
 export function createConditionTagPlugin({ name, tagName, keywords = [] }) {
   const expected = [
     ...keywords.map((keyword) => `"${keyword}"`),
-    '"prop", "!prop", "prop === value", or "prop !== value", or several of those joined with "&&"',
+    '"prop", "!prop", "prop === value", or "prop !== value", or several of those joined with only "&&" or only "||"',
   ].join(" or ");
 
   return createPropertyTagPlugin({
@@ -279,7 +293,7 @@ export function createConditionTagPlugin({ name, tagName, keywords = [] }) {
         );
       }
 
-      return { [tagName]: formatCondition(condition.clauses) };
+      return { [tagName]: formatCondition(condition) };
     },
     packageLinkPhase({ customElementsManifest, warn }) {
       (customElementsManifest.modules ?? []).forEach((mod) => {

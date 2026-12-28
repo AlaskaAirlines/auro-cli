@@ -9,7 +9,7 @@ import { createConditionTagPlugin } from "./conditionTagPlugin.mjs";
  * onto the property's field and attribute entries, meaning the property only
  * applies while that boolean property on the same element is `true`
  * (e.g. `@relevantWhen isDropdown` → `"relevantWhen": "isDropdown"`). Comparisons
- * and compound conditions work too, for example
+ * and conditions joined with only `&&` or only `||` work too, for example
  * `@relevantWhen size !== 'xs' && size !== 'sm'`; see `createConditionTagPlugin`
  * for every supported form.
  *

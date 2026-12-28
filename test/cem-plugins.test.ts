@@ -274,6 +274,55 @@ test("quoted values keep their quotes' contents, including && and apostrophes", 
   );
 });
 
+test("all-|| conditions are written as authored, with each clause normalized and checked", (t) => {
+  const source = TAIL_SOURCE.replace(
+    "href && size !== 'xs' && size !== 'sm'",
+    '!plain||size==="md"  ||  href',
+  ).replace(
+    "@relevantWhen size !== 'xs' && size !== 'sm'",
+    "@relevantWhen plain || size === 'xl' || missing",
+  );
+  const { members, attributes, slots, warnings } = analyze(t, source);
+
+  assert.equal(
+    members.find((m) => m.name === "badge")?.relevantWhen,
+    "plain || size === 'xl' || missing",
+  );
+  assert.equal(
+    attributes.find((a) => a.name === "badge")?.relevantWhen,
+    "plain || size === 'xl' || missing",
+  );
+  assert.equal(slots[0]?.relevantWhen, "!plain || size === 'md' || href");
+  assert.deepEqual(
+    warnings.map((warning) => warning.replace(/^.*?, but /u, "")),
+    [
+      "'xl' is not one of 'xs' | 'sm' | 'md' | 'lg'.",
+      'AuroTail has no field named "missing".',
+      'that field is typed "string", not "boolean".',
+    ],
+  );
+});
+
+test("an || or && inside a quoted value doesn't split the condition", (t) => {
+  const source = TAIL_SOURCE.replace(
+    "href && size !== 'xs' && size !== 'sm'",
+    "badge === 'a || b' || badge === \"it's && more\"",
+  ).replace(
+    "@relevantWhen size !== 'xs' && size !== 'sm'",
+    '@relevantWhen badge !== "x || y" && plain',
+  );
+  const { members, slots } = analyze(t, source);
+
+  assert.equal(
+    slots[0]?.relevantWhen,
+    "badge === 'a || b' || badge === \"it's && more\"",
+  );
+  assert.equal(
+    members.find((m) => m.name === "badge")?.relevantWhen,
+    "badge !== 'x || y' && plain",
+  );
+});
+
 test("@requiredWhen accepts the same compound conditions, and always on its own", (t) => {
   const source = TAIL_SOURCE.replace(
     "{@relevantWhen href && size !== 'xs' && size !== 'sm'}",
@@ -287,13 +336,38 @@ test("@requiredWhen accepts the same compound conditions, and always on its own"
   assert.equal(members.find((m) => m.name === "badge")?.requiredWhen, "always");
   assert.equal(slots[0]?.requiredWhen, "href && !plain");
   assert.equal(warnings.length, 1, "only the string-typed href clause warns");
+
+  const anyOf = analyze(
+    t,
+    TAIL_SOURCE.replace(
+      "{@relevantWhen href && size !== 'xs' && size !== 'sm'}",
+      "{@requiredWhen plain || size === 'lg'}",
+    ),
+  );
+  assert.equal(anyOf.slots[0]?.requiredWhen, "plain || size === 'lg'");
 });
 
 test("a condition that can't be understood fails the analysis, naming where and what", (t) => {
   const cases: Array<[string, RegExp]> = [
     [
-      "@relevantWhen size !== 'xs' || size !== 'sm'",
-      /\[relevant-when\] src\/auro-thing\.js: AuroTail\.badge has an invalid @relevantWhen "size !== 'xs' \|\| size !== 'sm'": "\|\|" is not supported/u,
+      "@relevantWhen plain && size !== 'xs' || size !== 'sm'",
+      /\[relevant-when\] src\/auro-thing\.js: AuroTail\.badge has an invalid @relevantWhen "plain && size !== 'xs' \|\| size !== 'sm'": it mixes "&&" and "\|\|", which is not supported; split it into separate conditions, or simplify it so it uses only "&&" or only "\|\|"/u,
+    ],
+    [
+      "@relevantWhen plain || size === 'xs' && size !== 'sm'",
+      /AuroTail\.badge has an invalid @relevantWhen "plain \|\| size === 'xs' && size !== 'sm'": it mixes "&&" and "\|\|"/u,
+    ],
+    [
+      "@requiredWhen plain || (size === 'xs' && href)",
+      /\[required-when\] .*AuroTail\.badge has an invalid @requiredWhen "plain \|\| \(size === 'xs' && href\)": parentheses are not supported; split it/u,
+    ],
+    [
+      "@relevantWhen || plain",
+      /AuroTail\.badge has an invalid @relevantWhen "\|\| plain": "\|\|" needs a clause on each side/u,
+    ],
+    [
+      "@requiredWhen always || plain",
+      /AuroTail\.badge has an invalid @requiredWhen "always \|\| plain": "always" can't be combined/u,
     ],
     [
       "@relevantWhen size !== 'xs",
@@ -327,6 +401,6 @@ test("a condition that can't be understood fails the analysis, naming where and 
         t,
         TAIL_SOURCE.replace("href && size !== 'xs' && size !== 'sm'", "(href)"),
       ),
-    /AuroTail slot "" has an invalid @relevantWhen "\(href\)": "\(href\)" is not a supported clause/u,
+    /AuroTail slot "" has an invalid @relevantWhen "\(href\)": parentheses are not supported/u,
   );
 });
