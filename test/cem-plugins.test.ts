@@ -385,6 +385,10 @@ test("a condition that can't be understood fails the analysis, naming where and 
       "@requiredWhen always && plain",
       /\[required-when\] .*AuroTail\.badge has an invalid @requiredWhen "always && plain": "always" can't be combined/u,
     ],
+    [
+      "@relevantWhen",
+      /AuroTail\.badge has an invalid @relevantWhen "": it is empty/u,
+    ],
   ];
 
   for (const [tag, message] of cases) {
