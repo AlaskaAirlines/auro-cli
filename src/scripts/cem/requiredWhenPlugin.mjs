@@ -11,9 +11,12 @@ import { createConditionTagPlugin } from "./conditionTagPlugin.mjs";
  * - `@requiredWhen <booleanProperty>` – the property is required whenever that
  *   boolean property on the same element is `true`
  *   (e.g. `@requiredWhen isDropdown` → `"requiredWhen": "isDropdown"`).
+ * - `@requiredWhen <condition>` – any other condition, including comparisons and
+ *   clauses joined with `&&` (e.g. `@requiredWhen isDropdown && layout === 'snowflake'`);
+ *   see `createConditionTagPlugin` for every supported form.
  *
- * A warning is reported if the referenced property does not exist on the element
- * or is not typed `boolean`.
+ * An unreadable condition fails the analysis. A warning is reported if a
+ * referenced property does not exist on the element or does not fit the clause.
  *
  * @returns {{ name: string, analyzePhase: Function, moduleLinkPhase: Function, packageLinkPhase: Function }}
  *   A Custom Elements Manifest analyzer plugin.

@@ -8,10 +8,13 @@ import { createConditionTagPlugin } from "./conditionTagPlugin.mjs";
  * reads `@relevantWhen <booleanProperty>` from a property's JSDoc and writes it
  * onto the property's field and attribute entries, meaning the property only
  * applies while that boolean property on the same element is `true`
- * (e.g. `@relevantWhen isDropdown` → `"relevantWhen": "isDropdown"`).
+ * (e.g. `@relevantWhen isDropdown` → `"relevantWhen": "isDropdown"`). Comparisons
+ * and compound conditions work too, for example
+ * `@relevantWhen size !== 'xs' && size !== 'sm'`; see `createConditionTagPlugin`
+ * for every supported form.
  *
- * A warning is reported if the referenced property does not exist on the element
- * or is not typed `boolean`.
+ * An unreadable condition fails the analysis. A warning is reported if a
+ * referenced property does not exist on the element or does not fit the clause.
  *
  * @returns {{ name: string, analyzePhase: Function, moduleLinkPhase: Function, packageLinkPhase: Function }}
  *   A Custom Elements Manifest analyzer plugin.
