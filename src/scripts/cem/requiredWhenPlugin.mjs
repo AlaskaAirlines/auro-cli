@@ -12,7 +12,7 @@ import { createConditionTagPlugin } from "./conditionTagPlugin.mjs";
  *   boolean property on the same element is `true`
  *   (e.g. `@requiredWhen isDropdown` → `"requiredWhen": "isDropdown"`).
  * - `@requiredWhen <condition>` – any other condition, including comparisons and
- *   clauses joined with `&&` (e.g. `@requiredWhen isDropdown && layout === 'snowflake'`);
+ *   clauses joined with only `&&` or only `||` (e.g. `@requiredWhen isDropdown && layout === 'snowflake'`);
  *   see `createConditionTagPlugin` for every supported form.
  *
  * An unreadable condition fails the analysis. A warning is reported if a
