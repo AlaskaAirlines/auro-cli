@@ -10,7 +10,11 @@ const INVALID = Symbol("invalid");
 
 // Converts the right-hand side of a comparison into a JS value, or INVALID.
 const parseLiteral = (text) => {
-  const quoted = text.match(/^(?<quote>['"])(?<inner>.*)\k<quote>$/u);
+  // The quoted text can't contain its own quote, so `'xs' && size !== 'sm'` is
+  // not read as one string.
+  const quoted = text.match(
+    /^(?<quote>['"])(?<inner>(?:(?!\k<quote>).)*)\k<quote>$/u,
+  );
   const literals = {
     true: true,
     false: false,
@@ -41,11 +45,11 @@ const formatLiteral = (value) => {
 };
 
 /**
- * Parses a condition such as `isDropdown`, `!noValidate` or `layout === 'snowflake'`.
- * @param {string} text - The condition text.
- * @returns {{ property: string, negated?: boolean, operator?: string, value?: unknown } | undefined} The parsed condition, or undefined when it is malformed.
+ * Parses one clause such as `isDropdown`, `!noValidate` or `layout === 'snowflake'`.
+ * @param {string} text - The clause text.
+ * @returns {{ property: string, negated?: boolean, operator?: string, value?: unknown } | undefined} The parsed clause, or undefined when it is malformed.
  */
-const parseCondition = (text) => {
+const parseClause = (text) => {
   const bool = text.match(BOOLEAN_FORM);
   if (bool) {
     return {
@@ -67,16 +71,98 @@ const parseCondition = (text) => {
   };
 };
 
-const formatCondition = (condition) => {
-  if (condition.operator) {
-    return `${condition.property} ${condition.operator} ${formatLiteral(condition.value)}`;
+/**
+ * Splits a condition on the `&&` operators that are outside quoted values.
+ * @param {string} text - The condition text.
+ * @returns {{ parts: string[] } | { error: string }} The clause texts, or why the condition can't be split.
+ */
+const splitClauses = (text) => {
+  const parts = [];
+  let quote;
+  let start = 0;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (quote) {
+      if (char === quote) {
+        quote = undefined;
+      }
+    } else if (char === "'" || char === '"') {
+      quote = char;
+    } else if (text.startsWith("||", i)) {
+      return {
+        error:
+          '"||" is not supported; write the condition with "&&" only, or describe the alternatives in the description',
+      };
+    } else if (text.startsWith("&&", i)) {
+      parts.push(text.slice(start, i).trim());
+      start = i + 2;
+      i += 1;
+    }
   }
-  return `${condition.negated ? "!" : ""}${condition.property}`;
+
+  if (quote) {
+    return { error: `it has a ${quote} quote with no closing ${quote}` };
+  }
+  parts.push(text.slice(start).trim());
+  return { parts };
 };
 
 /**
- * Checks a condition against the CEM type text of the property it references.
- * @param {ReturnType<typeof parseCondition>} condition - The parsed condition.
+ * Parses a condition: one clause, or several joined with `&&`, such as
+ * `href && size !== 'xs' && size !== 'sm'`.
+ * @param {string} text - The condition text.
+ * @param {string[]} [keywords] - Values that are only valid on their own, such as `always`.
+ * @returns {{ clauses: Array<NonNullable<ReturnType<typeof parseClause>>> } | { error: string }}
+ *   The parsed clauses, or why the condition can't be understood.
+ */
+export const parseCondition = (text, keywords = []) => {
+  if (!text) {
+    return { error: "it is empty" };
+  }
+
+  const split = splitClauses(text);
+  if (split.error) {
+    return split;
+  }
+
+  const clauses = [];
+  for (const part of split.parts) {
+    if (!part) {
+      return { error: '"&&" needs a clause on each side' };
+    }
+    if (keywords.includes(part)) {
+      return { error: `"${part}" can't be combined with other clauses` };
+    }
+    const clause = parseClause(part);
+    if (!clause) {
+      return { error: `"${part}" is not a supported clause` };
+    }
+    clauses.push(clause);
+  }
+
+  return { clauses };
+};
+
+const formatClause = (clause) => {
+  if (clause.operator) {
+    return `${clause.property} ${clause.operator} ${formatLiteral(clause.value)}`;
+  }
+  return `${clause.negated ? "!" : ""}${clause.property}`;
+};
+
+/**
+ * Formats parsed clauses the way they are written to the manifest: strict
+ * operators, single-quoted strings, and clauses joined with ` && `.
+ * @param {Array<NonNullable<ReturnType<typeof parseClause>>>} clauses - The parsed clauses.
+ * @returns {string} The normalized condition.
+ */
+export const formatCondition = (clauses) =>
+  clauses.map(formatClause).join(" && ");
+
+/**
+ * Checks one clause against the CEM type text of the property it references.
+ * @param {NonNullable<ReturnType<typeof parseClause>>} condition - The parsed clause.
  * @param {string | undefined} typeText - The referenced field's `type.text`.
  * @returns {string | undefined} A description of the mismatch, or undefined when the condition fits the type.
  */
@@ -118,13 +204,20 @@ const checkType = (condition, typeText) => {
  * is a condition on another property of the same element, such as
  * `@requiredWhen isDropdown`.
  *
- * Conditions take one of these forms:
+ * A condition is one clause, or several clauses joined with `&&`, all of which
+ * must hold, for example `@relevantWhen href && size !== 'xs' && size !== 'sm'`.
+ * Each clause takes one of these forms:
  *
  * - `prop` – a boolean property is true, for example `@relevantWhen isDropdown`.
  * - `!prop` – a boolean property is false, for example `@relevantWhen !noValidate`.
  * - `prop === value` / `prop !== value` – a property does or does not equal a
  * value, for example `@relevantWhen layout === 'snowflake'`. The value can be a
- * quoted or bare string, a number, `true`, `false`, `null`, or `undefined`.
+ * quoted or bare string, a number, `true`, `false`, `null`, or `undefined`. A
+ * quoted value can't contain its own quote character.
+ *
+ * `||` and parentheses aren't supported. Every consumer of the manifest (the docs
+ * site, `docs/api.md`, api-diff) then only has to read a flat list of clauses
+ * that all must hold, and a `|` can't break the Markdown table in `docs/api.md`.
  *
  * On a property, the tag is a block tag. Its value is written to a CEM field of
  * the same name on the property's field and attribute entries, for example
@@ -134,15 +227,21 @@ const checkType = (condition, typeText) => {
  * `@slot label - The label content. {@requiredWhen isDropdown}` or
  * `@csspart link - The link. {@relevantWhen type === 'cta'}`. The inline tag is
  * removed from the entry's CEM description and its value is written to a field
- * of the same name on the entry. Comparisons are
- * normalized to strict operators and single-quoted strings.
+ * of the same name on the entry. Each clause is normalized to strict operators
+ * and single-quoted strings, and clauses are joined with ` && `, in the order
+ * they were written.
  *
- * `keywords` lists extra values that are accepted as-is, such as `always`. Once
- * inheritance has been applied, each referenced property is checked: a warning
- * is reported if the element has no such field, if a bare or `!` condition
- * references a field that is not typed `boolean`, or if a comparison value does
- * not fit the field's type (for example a string that is not one of the field's
- * string literals). Only one tag is allowed per property or slot.
+ * A condition that can't be understood, such as an unknown clause, an unclosed
+ * quote, or `||`, fails the analysis with an error naming the module, element,
+ * entry, and text, so a wrong or missing condition never ships in a manifest.
+ *
+ * `keywords` lists extra values that are accepted as-is, such as `always`. A
+ * keyword must be the whole condition. Once inheritance has been applied, each
+ * property a clause references is checked: a warning is reported if the element
+ * has no such field, if a bare or `!` clause references a field that is not
+ * typed `boolean`, or if a comparison value does not fit the field's type (for
+ * example a string that is not one of the field's string literals). Only one
+ * tag is allowed per property or slot.
  *
  * @param {object} options - Plugin options.
  * @param {string} options.name - Plugin name, also used to prefix warnings.
@@ -154,13 +253,13 @@ const checkType = (condition, typeText) => {
 export function createConditionTagPlugin({ name, tagName, keywords = [] }) {
   const expected = [
     ...keywords.map((keyword) => `"${keyword}"`),
-    '"prop", "!prop", "prop === value", or "prop !== value"',
+    '"prop", "!prop", "prop === value", or "prop !== value", or several of those joined with "&&"',
   ].join(" or ");
 
   return createPropertyTagPlugin({
     name,
     tagNames: [tagName],
-    toFields(tags, { warn }) {
+    toFields(tags, { warn, fail }) {
       if (tags.length > 1) {
         warn(
           `has ${tags.length} @${tagName} tags; only one is allowed. Using "${tags[0].text}".`,
@@ -173,15 +272,14 @@ export function createConditionTagPlugin({ name, tagName, keywords = [] }) {
         return { [tagName]: text };
       }
 
-      const condition = parseCondition(text);
-      if (!condition) {
-        warn(
-          `has an invalid @${tagName} "${text}"; expected ${expected}. Skipping.`,
+      const condition = parseCondition(text, keywords);
+      if (condition.error) {
+        fail(
+          `has an invalid @${tagName} "${text}": ${condition.error}. Expected ${expected}.`,
         );
-        return {};
       }
 
-      return { [tagName]: formatCondition(condition) };
+      return { [tagName]: formatCondition(condition.clauses) };
     },
     packageLinkPhase({ customElementsManifest, warn }) {
       (customElementsManifest.modules ?? []).forEach((mod) => {
@@ -205,19 +303,23 @@ export function createConditionTagPlugin({ name, tagName, keywords = [] }) {
           );
 
           tagged.forEach(({ entry, label }) => {
-            const condition = parseCondition(entry[tagName]);
-            const field = (declaration.members ?? []).find(
-              (other) =>
-                other.kind === "field" && other.name === condition.property,
-            );
             const prefix = `${mod.path}: ${label} is @${tagName} "${entry[tagName]}", but`;
-            const mismatch = field
-              ? checkType(condition, field.type?.text)
-              : `${declaration.name} has no field named "${condition.property}"`;
 
-            if (mismatch) {
-              warn(`${prefix} ${mismatch}.`);
-            }
+            (parseCondition(entry[tagName], keywords).clauses ?? []).forEach(
+              (clause) => {
+                const field = (declaration.members ?? []).find(
+                  (other) =>
+                    other.kind === "field" && other.name === clause.property,
+                );
+                const mismatch = field
+                  ? checkType(clause, field.type?.text)
+                  : `${declaration.name} has no field named "${clause.property}"`;
+
+                if (mismatch) {
+                  warn(`${prefix} ${mismatch}.`);
+                }
+              },
+            );
           });
         });
       });
