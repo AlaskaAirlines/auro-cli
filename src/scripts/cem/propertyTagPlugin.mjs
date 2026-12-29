@@ -27,7 +27,7 @@ export const INLINE_TAG_ENTRIES = [
  * removes inline tags from the entry's CEM description and converts them with
  * the same `toFields`.
  *
- * You can write tag values with or without a leading colon (`@category a11y`
+ * Write tag values with or without a leading colon (`@category a11y`
  * or `@category: a11y`). The plugin applies fields in the module link phase,
  * before the analyzer applies inheritance, so subclasses carry them too. An
  * optional `packageLinkPhase` runs after inheritance, for checks that need the
@@ -47,7 +47,7 @@ export const INLINE_TAG_ENTRIES = [
  * @param {(context: { customElementsManifest: object, warn: (message: string) => void }) => void} [options.packageLinkPhase]
  *   An optional hook that runs after the analyzer applies inheritance.
  * @returns {{ name: string, analyzePhase: Function, moduleLinkPhase: Function, packageLinkPhase?: Function }}
- *   A Custom Elements Manifest analyzer plugin.
+ *   The Custom Elements Manifest analyzer plugin.
  */
 export function createPropertyTagPlugin({
   name,

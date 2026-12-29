@@ -177,7 +177,7 @@ export const formatCondition = ({ operator, clauses }) =>
  * Checks one clause against the CEM type text of the property it references.
  * @param {NonNullable<ReturnType<typeof parseClause>>} condition - The parsed clause.
  * @param {string | undefined} typeText - The referenced field's `type.text`.
- * @returns {string | undefined} A description of the mismatch, or undefined when the condition fits the type.
+ * @returns {string | undefined} The description of the mismatch, or undefined when the clause fits the type.
  */
 const checkType = (condition, typeText) => {
   if (!condition.operator) {
@@ -231,14 +231,15 @@ const checkType = (condition, typeText) => {
  * one doesn't split the condition.
  *
  * Mixing `&&` and `||` in one condition, and parentheses, aren't supported, so
- * every consumer of the manifest (the docs site, `docs/api.md`, api-diff) only
- * reads a flat list of clauses joined by one operator, with no precedence rules.
+ * a condition in the manifest is always a flat list of clauses joined by one
+ * operator, and anything that parses it, such as the docs site, needs no
+ * precedence rules.
  *
  * On a property, the tag is a block tag. Its value is written to a CEM field of
  * the same name on the property's field and attribute entries, for example
  * `"relevantWhen": "layout === 'snowflake'"`. On a slot, CSS part, or CSS custom
  * property, the tag is written inline in the `@slot`, `@csspart`, or `@cssprop`
- * description, since JSDoc tags cannot be attached to another tag, for example
+ * description, since JSDoc tags can't be attached to another tag, for example
  * `@slot label - The label content. {@requiredWhen isDropdown}` or
  * `@csspart link - The link. {@relevantWhen type === 'cta'}`. The inline tag is
  * removed from the entry's CEM description and its value is written to a field
@@ -254,18 +255,19 @@ const checkType = (condition, typeText) => {
  *
  * `keywords` lists extra values that are accepted as-is, such as `always`. A
  * keyword must be the whole condition. Once inheritance has been applied, each
- * property a clause references is checked: a warning is reported if the element
- * has no such field, if a bare or `!` clause references a field that is not
- * typed `boolean`, or if a comparison value does not fit the field's type (for
- * example a string that is not one of the field's string literals). Only one
- * tag is allowed per property or slot.
+ * property a clause references is checked: the plugin warns if the element has
+ * no such field, if a bare or `!` clause references a field that isn't typed
+ * `boolean`, or if a comparison value doesn't fit the field's type (for example,
+ * a string that isn't one of the field's string literals). Each property, slot,
+ * CSS part, or CSS custom property takes only one tag; with more, the plugin
+ * warns and uses the first.
  *
- * @param {object} options - Plugin options.
- * @param {string} options.name - Plugin name, also used to prefix warnings.
+ * @param {object} options - The plugin options.
+ * @param {string} options.name - The plugin name, also used to prefix warnings and errors.
  * @param {string} options.tagName - JSDoc tag name without the `@`; also the CEM field name.
  * @param {string[]} [options.keywords] - Values accepted without being resolved to a property.
  * @returns {{ name: string, analyzePhase: Function, moduleLinkPhase: Function, packageLinkPhase: Function }}
- *   A Custom Elements Manifest analyzer plugin.
+ *   The Custom Elements Manifest analyzer plugin.
  */
 export function createConditionTagPlugin({ name, tagName, keywords = [] }) {
   const expected = [
