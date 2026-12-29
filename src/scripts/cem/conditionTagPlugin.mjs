@@ -47,7 +47,7 @@ const formatLiteral = (value) => {
 /**
  * Parses one clause, such as `isDropdown`, `!noValidate`, or `layout === 'snowflake'`.
  * @param {string} text - The clause text.
- * @returns {{ property: string, negated?: boolean, operator?: string, value?: unknown } | undefined} The parsed clause, or undefined when it is malformed.
+ * @returns {{ property: string, negated?: boolean, operator?: string, value?: unknown } | undefined} The parsed clause, or `undefined` when it's malformed.
  */
 const parseClause = (text) => {
   const bool = text.match(BOOLEAN_FORM);
@@ -164,7 +164,7 @@ const formatClause = (clause) => {
 };
 
 /**
- * Formats a parsed condition the way it is written to the manifest: strict
+ * Formats a parsed condition the way it's written to the manifest: strict
  * operators, strings in single quotes (double quotes when the string contains a
  * single quote), and clauses joined with ` && ` or ` || `.
  * @param {{ operator?: "&&" | "||", clauses: Array<NonNullable<ReturnType<typeof parseClause>>> }} condition - The parsed condition.
@@ -177,7 +177,7 @@ export const formatCondition = ({ operator, clauses }) =>
  * Checks one clause against the CEM type text of the property it references.
  * @param {NonNullable<ReturnType<typeof parseClause>>} condition - The parsed clause.
  * @param {string | undefined} typeText - The referenced field's `type.text`.
- * @returns {string | undefined} The description of the mismatch, or undefined when the clause fits the type.
+ * @returns {string | undefined} The description of the mismatch, or `undefined` when the clause fits the type or can't be checked, such as a comparison with `null` or with a field that has no type.
  */
 const checkType = (condition, typeText) => {
   if (!condition.operator) {
@@ -224,7 +224,7 @@ const checkType = (condition, typeText) => {
  *
  * - `prop`: a boolean property is true, for example `@relevantWhen isDropdown`.
  * - `!prop`: a boolean property is false, for example `@relevantWhen !noValidate`.
- * - `prop === value` / `prop !== value`: a property does or does not equal a
+ * - `prop === value` / `prop !== value`: a property equals or doesn't equal a
  * value, for example `@relevantWhen layout === 'snowflake'`. The value can be a
  * quoted or bare string, a number, `true`, `false`, `null`, or `undefined`. A
  * quoted value can't contain its own quote character, and an `&&` or `||` inside
@@ -235,18 +235,18 @@ const checkType = (condition, typeText) => {
  * operator, and anything that parses it, such as the docs site, needs no
  * precedence rules.
  *
- * On a property, the tag is a block tag. Its value is written to a CEM field of
- * the same name on the property's field and attribute entries, for example
- * `"relevantWhen": "layout === 'snowflake'"`. On a slot, CSS part, or CSS custom
- * property, the tag is written inline in the `@slot`, `@csspart`, or `@cssprop`
+ * On a property, write the tag as a block tag. The plugin writes its value to a
+ * CEM field of the same name on the property's field and attribute entries, for
+ * example `"relevantWhen": "layout === 'snowflake'"`. On a slot, CSS part, or CSS
+ * custom property, write the tag inline in the `@slot`, `@csspart`, or `@cssprop`
  * description, since JSDoc tags can't be attached to another tag, for example
  * `@slot label - The label content. {@requiredWhen isDropdown}` or
- * `@csspart link - The link. {@relevantWhen type === 'cta'}`. The inline tag is
- * removed from the entry's CEM description and its value is written to a field
- * of the same name on the entry. Each clause is written with one space around
- * its operator and strings in single quotes (double quotes when the string
- * contains a single quote), and clauses are joined with ` && ` or ` || `, in
- * the order they were written.
+ * `@csspart link - The link. {@relevantWhen type === 'cta'}`. The plugin removes
+ * the inline tag from the entry's CEM description and writes its value to a field
+ * of the same name on the entry. It writes each clause with one space around its
+ * operator and strings in single quotes (double quotes when the string contains
+ * a single quote), and joins clauses with ` && ` or ` || `, in the order they
+ * were written.
  *
  * A condition that can't be understood, such as an unknown clause, an unclosed
  * quote, a mix of `&&` and `||`, or parentheses, fails the analysis with an
@@ -264,8 +264,8 @@ const checkType = (condition, typeText) => {
  *
  * @param {object} options - The plugin options.
  * @param {string} options.name - The plugin name, also used to prefix warnings and errors.
- * @param {string} options.tagName - JSDoc tag name without the `@`; also the CEM field name.
- * @param {string[]} [options.keywords] - Values accepted without being resolved to a property.
+ * @param {string} options.tagName - The JSDoc tag name without the `@`, which is also the CEM field name.
+ * @param {string[]} [options.keywords] - The values, such as `always`, accepted as the whole condition without being resolved to a property.
  * @returns {{ name: string, analyzePhase: Function, moduleLinkPhase: Function, packageLinkPhase: Function }}
  *   The Custom Elements Manifest analyzer plugin.
  */
