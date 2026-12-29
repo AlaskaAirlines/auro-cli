@@ -284,6 +284,36 @@ test("a | in a category or a condition value is escaped and keeps the table inta
   ]);
 });
 
+test("an || condition is escaped in the Required and Relevant when columns and keeps the table intact", () => {
+  const markdown = render({
+    ...element,
+    slots: [
+      {
+        name: "play",
+        description: "The play label.",
+        requiredWhen: "autoplay || autoScroll",
+        relevantWhen: "autoplay || autoScroll",
+      },
+      { name: "help", description: "Help text.", relevantWhen: "a && !b" },
+    ],
+  });
+  assert.match(markdown, /`autoplay \\\|\\\| autoScroll`/u);
+  assert.deepEqual(table(markdown, "Slots"), [
+    {
+      Name: "play",
+      Required: "`autoplay \\|\\| autoScroll`",
+      "Relevant when": "`autoplay \\|\\| autoScroll`",
+      Description: "The play label.",
+    },
+    {
+      Name: "help",
+      Required: "",
+      "Relevant when": "`a && !b`",
+      Description: "Help text.",
+    },
+  ]);
+});
+
 test("a field on both a property and its attribute shows once, and an attribute-only row shows its own", () => {
   const markdown = render({
     ...element,

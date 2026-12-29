@@ -1,20 +1,24 @@
 import { createConditionTagPlugin } from "./conditionTagPlugin.mjs";
 
 /**
- * Promote a `@relevantWhen` JSDoc tag into a CEM `relevantWhen` field.
+ * Creates an analyzer plugin that promotes a `@relevantWhen` JSDoc tag into a
+ * CEM `relevantWhen` field.
  *
  * Some properties only have an effect in a particular mode, such as bib placement
  * options that only apply when the element renders as a dropdown. This plugin
  * reads `@relevantWhen <booleanProperty>` from a property's JSDoc and writes it
  * onto the property's field and attribute entries, meaning the property only
  * applies while that boolean property on the same element is `true`
- * (e.g. `@relevantWhen isDropdown` → `"relevantWhen": "isDropdown"`).
+ * (for example, `@relevantWhen isDropdown` → `"relevantWhen": "isDropdown"`). Comparisons
+ * and conditions joined with only `&&` or only `||` work too, for example
+ * `@relevantWhen size !== 'xs' && size !== 'sm'`; see `createConditionTagPlugin`
+ * for every supported form.
  *
- * A warning is reported if the referenced property does not exist on the element
- * or is not typed `boolean`.
+ * An unreadable condition fails the analysis. The plugin warns if a referenced
+ * property doesn't exist on the element or doesn't fit the clause.
  *
  * @returns {{ name: string, analyzePhase: Function, moduleLinkPhase: Function, packageLinkPhase: Function }}
- *   A Custom Elements Manifest analyzer plugin.
+ *   The Custom Elements Manifest analyzer plugin.
  */
 export function relevantWhenPlugin() {
   return createConditionTagPlugin({
