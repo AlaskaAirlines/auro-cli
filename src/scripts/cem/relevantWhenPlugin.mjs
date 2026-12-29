@@ -14,11 +14,11 @@ import { createConditionTagPlugin } from "./conditionTagPlugin.mjs";
  * `@relevantWhen size !== 'xs' && size !== 'sm'`; see `createConditionTagPlugin`
  * for every supported form.
  *
- * An unreadable condition fails the analysis. A warning is reported if a
- * referenced property does not exist on the element or does not fit the clause.
+ * An unreadable condition fails the analysis. The plugin warns if a referenced
+ * property doesn't exist on the element or doesn't fit the clause.
  *
  * @returns {{ name: string, analyzePhase: Function, moduleLinkPhase: Function, packageLinkPhase: Function }}
- *   A Custom Elements Manifest analyzer plugin.
+ *   The Custom Elements Manifest analyzer plugin.
  */
 export function relevantWhenPlugin() {
   return createConditionTagPlugin({
