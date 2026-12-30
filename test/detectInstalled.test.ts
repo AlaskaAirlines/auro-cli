@@ -168,6 +168,74 @@ test("detectInstallation classifies CEM, pre-CEM and not-installed packages offl
   );
 });
 
+test("by default, detectInstallation also grounds installed Auro packages that aren't on the list", async (t) => {
+  const cwd = await tempCwd(t);
+  const SANDBOX = "@aurodesignsystem/auro-update-sandbox";
+  await installLocalPackage(
+    cwd,
+    BUTTON,
+    "13.0.5",
+    elementManifest("auro-button"),
+  );
+  // Not on the curated list, but ships a manifest: a component.
+  await installLocalPackage(
+    cwd,
+    SANDBOX,
+    "2.1.0",
+    elementManifest("auro-update-sandbox"),
+  );
+  // Not on the list and no manifest: not a component, so not reported.
+  await installLocalPackage(
+    cwd,
+    "@aurodesignsystem/design-tokens",
+    "8.16.0",
+    null,
+    { omitManifest: true },
+  );
+  // On the list and no manifest: still reported, as before.
+  await installLocalPackage(cwd, ICON, "6.1.0", null, { omitManifest: true });
+  t.mock.method(process, "cwd", () => cwd);
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("detectInstallation must not touch the network");
+  });
+
+  const { installed, withoutManifest } = await detectInstallation();
+
+  assert.equal(fetchMock.mock.callCount(), 0, "local reads only");
+  assert.deepEqual(
+    installed.map((c) => [c.pkg, c.version]).sort(),
+    [
+      [BUTTON, "13.0.5"],
+      [SANDBOX, "2.1.0"],
+    ],
+    "the listed component and the off-list one with a manifest are both grounded",
+  );
+  assert.deepEqual(
+    withoutManifest,
+    [{ pkg: ICON, version: "6.1.0" }],
+    "only listed packages are reported as installed without a manifest",
+  );
+});
+
+test("an explicit package set scans only those packages", async (t) => {
+  const cwd = await tempCwd(t);
+  await installLocalPackage(
+    cwd,
+    "@aurodesignsystem/auro-update-sandbox",
+    "2.1.0",
+    elementManifest("auro-update-sandbox"),
+  );
+  t.mock.method(process, "cwd", () => cwd);
+
+  const { installed } = await detectInstallation([BUTTON]);
+
+  assert.deepEqual(
+    installed,
+    [],
+    "off-list packages are only added by default",
+  );
+});
+
 test("withoutManifestFromOutcomes keeps only installed-without-manifest misses", () => {
   const outcomes: ManifestFetchResult[] = [
     {
