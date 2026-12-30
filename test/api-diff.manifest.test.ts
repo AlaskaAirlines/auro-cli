@@ -366,6 +366,34 @@ test("nameless entries are ignored, but the default slot isn't", () => {
   assert.deepEqual(diff(base, head), []);
 });
 
+// auro-formkit 6.4.0 renamed its default slots from `"default"` to `""` (AB#1705258).
+test('a default slot named "default" is the same slot as ""', () => {
+  const named = manifest({ slots: [{ name: "default" }, { name: "icon" }] });
+  const unnamed = manifest({ slots: [{ name: "" }, { name: "icon" }] });
+  assert.deepEqual(diff(named, unnamed), []);
+  assert.deepEqual(diff(unnamed, named), []);
+});
+
+test('removing a default slot named "default" is still major', () => {
+  assert.deepEqual(
+    diff(
+      manifest({ slots: [{ name: "default" }, { name: "icon" }] }),
+      manifest({ slots: [{ name: "icon" }] }),
+    ),
+    [["major", "Removed default slot from `<auro-button>`"]],
+  );
+});
+
+test('default slot metadata is compared across the "default" to "" rename', () => {
+  assert.deepEqual(
+    diff(
+      manifest({ slots: [{ name: "default" }] }),
+      manifest({ slots: [{ name: "", category: "ui" }] }),
+    ),
+    [["minor", "Added `category` `ui` to default slot of `<auro-button>`"]],
+  );
+});
+
 test("a comma-separated literal list is the same type as a union", () => {
   const comma = manifest({
     members: [field("size", { type: { text: "'sm', 'md'" } })],
