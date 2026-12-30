@@ -283,6 +283,15 @@ function isNamed(entry: { name?: unknown }): boolean {
 }
 
 /**
+ * A slot's name with the default slot spelled one way. Manifests name it `""`
+ * (`@slot - …`) or `"default"` (`@slot default - …`), and markup fills both the
+ * same way, so switching between them isn't an API change.
+ */
+function slotName(name: string): string {
+  return name === "default" ? "" : name;
+}
+
+/**
  * Classify changes to the usage metadata of one property, attribute, slot, CSS
  * part, CSS custom property or method. The test is whether markup that was valid before still is: a new or
  * broader requirement, a tighter bound, or becoming read-only breaks it (major);
@@ -633,13 +642,15 @@ function diffNamed(
 ): ApiChange[] {
   const describe = (name: string) =>
     label === "slot" && name === "" ? "default slot" : `${label} \`${name}\``;
+  const canonical = label === "slot" ? slotName : (name: string) => name;
   const on = `\`<${tag}>\``;
   // Nameless entries are analyzer noise, except the default slot (`""`).
   const names = (entries: CemNamed[] | undefined) =>
     new Set(
       (entries ?? [])
         .map((entry) => entry.name)
-        .filter((name) => typeof name === "string"),
+        .filter((name) => typeof name === "string")
+        .map(canonical),
     );
   const baseNames = names(base);
   const headNames = names(head);
@@ -673,6 +684,7 @@ function diffNamed(
 const METADATA_ENTRIES = [
   {
     key: "slots",
+    canonical: slotName,
     describe: (name: string, tag: string) =>
       name === ""
         ? `default slot of \`<${tag}>\``
@@ -680,11 +692,13 @@ const METADATA_ENTRIES = [
   },
   {
     key: "cssParts",
+    canonical: (name: string) => name,
     describe: (name: string, tag: string) =>
       `CSS part \`${name}\` on \`<${tag}>\``,
   },
   {
     key: "cssProperties",
+    canonical: (name: string) => name,
     describe: (name: string, tag: string) =>
       `CSS custom property \`${name}\` on \`<${tag}>\``,
   },
@@ -696,20 +710,22 @@ function diffEntryMetadata(
   base: CemDeclaration,
   head: CemDeclaration,
 ): ApiChange[] {
-  return METADATA_ENTRIES.flatMap(({ key, describe }) => {
+  return METADATA_ENTRIES.flatMap(({ key, canonical, describe }) => {
     const headEntries = new Map(
-      (head[key] ?? []).map((entry) => [entry.name, entry as Metadata]),
+      (head[key] ?? [])
+        .filter((entry) => typeof entry.name === "string")
+        .map((entry) => [canonical(entry.name as string), entry as Metadata]),
     );
     return (base[key] ?? []).flatMap((entry) => {
-      const match = headEntries.get(entry.name);
-      if (typeof entry.name !== "string" || !match) {
+      if (typeof entry.name !== "string") {
         return [];
       }
-      return compareMetadata(
-        describe(entry.name, tag),
-        entry as Metadata,
-        match,
-      );
+      const name = canonical(entry.name);
+      const match = headEntries.get(name);
+      if (!match) {
+        return [];
+      }
+      return compareMetadata(describe(name, tag), entry as Metadata, match);
     });
   });
 }
