@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { AURO_COMPONENT_PACKAGES } from "#static/auroComponents.js";
@@ -103,20 +104,54 @@ export interface Installation {
   withoutManifest: InstalledWithoutManifest[];
 }
 
+/** The npm scope every Auro package is published under. */
+const AURO_SCOPE = "@aurodesignsystem";
+
+/**
+ * The `@aurodesignsystem/*` packages installed in `<modulesRoot>/@aurodesignsystem`,
+ * whether or not they're components. Returns `[]` when the folder is missing.
+ */
+function installedScopePackages(modulesRoot: string): string[] {
+  try {
+    return readdirSync(path.join(modulesRoot, AURO_SCOPE), {
+      withFileTypes: true,
+    })
+      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+      .map((entry) => `${AURO_SCOPE}/${entry.name}`);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Scans the current directory's `node_modules` for Auro component packages and
  * classifies each as installed with a manifest, installed without one (with its
  * version), or not installed (omitted). It only reads local files and never
- * hits the network. Defaults to the curated candidate list; pass an explicit set
- * to scope the scan.
+ * hits the network.
+ *
+ * By default it checks the curated candidate list plus any other installed
+ * `@aurodesignsystem/*` package that ships a `custom-elements.json`, such as a
+ * component that isn't on the list yet. A package found only that way and
+ * shipping no manifest (design tokens, stylesheets, the CLI itself) isn't a
+ * component, so it's left out rather than reported as installed without one.
+ * Pass an explicit set to scan only those packages.
  */
 export async function detectInstallation(
-  packages: readonly string[] = AURO_COMPONENT_PACKAGES,
+  packages?: readonly string[],
 ): Promise<Installation> {
-  const outcomes = await Promise.all(
-    packages.map((pkg) => fetchManifest(pkg, { allowNetwork: false })),
-  );
   const modulesRoot = path.join(process.cwd(), "node_modules");
+  const listed = packages ?? AURO_COMPONENT_PACKAGES;
+  const candidates = packages
+    ? listed
+    : [
+        ...listed,
+        ...installedScopePackages(modulesRoot).filter(
+          (pkg) => !listed.includes(pkg),
+        ),
+      ];
+  const outcomes = await Promise.all(
+    candidates.map((pkg) => fetchManifest(pkg, { allowNetwork: false })),
+  );
   return {
     installed: installedFromOutcomes(outcomes).map((component) => ({
       ...component,
@@ -124,7 +159,9 @@ export async function detectInstallation(
         path.join(modulesRoot, ...component.pkg.split("/")),
       ),
     })),
-    withoutManifest: withoutManifestFromOutcomes(outcomes),
+    withoutManifest: withoutManifestFromOutcomes(
+      outcomes.filter((outcome) => listed.includes(outcome.target)),
+    ),
   };
 }
 
@@ -132,13 +169,14 @@ export async function detectInstallation(
  * Detects which Auro component packages are installed in the current directory's
  * `node_modules`, capturing each one's installed version, manifest, and public
  * entry points (see {@link readPackageEntryPoints}). It scans the curated
- * candidate list unless you pass an explicit set, and only reads local files, so
- * the result reflects exactly what the project has installed (the version-pinned
- * set `auro init` grounds against). Packages installed without a manifest are
- * excluded; use {@link detectInstallation} to see them.
+ * candidate list plus any other installed `@aurodesignsystem/*` package that
+ * ships a manifest, unless you pass an explicit set. It only reads local files,
+ * so the result reflects exactly what the project has installed (the
+ * version-pinned set `auro init` grounds against). Packages installed without a
+ * manifest are excluded; use {@link detectInstallation} to see them.
  */
 export async function detectInstalled(
-  packages: readonly string[] = AURO_COMPONENT_PACKAGES,
+  packages?: readonly string[],
 ): Promise<InstalledComponent[]> {
   return (await detectInstallation(packages)).installed;
 }

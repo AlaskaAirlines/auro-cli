@@ -279,7 +279,7 @@ Exit codes: `0` when the analysis ran, `1` with `--enforce` when the outcome is 
 
 #### `auro init`
 
-Run in an app that uses Auro. It finds the Auro components installed in `node_modules` and writes files that tell AI assistants and editors how to use them, with the tag names your app actually registers.
+Run in an app that uses Auro. It finds the Auro components installed in `node_modules` and writes files that tell AI assistants and editors how to use them, with the tag names your app actually registers. A component is any installed `@aurodesignsystem/*` package that ships a `custom-elements.json`, including ones that aren't on the CLI's built-in component list yet.
 
 - `--prefix <prefix>`: Sets the tag prefix for components your app doesn't already register. For example, `--prefix myapp-` grounds `auro-button` as `<myapp-button>`.
 - `--non-interactive`: Never prompts. It needs `--prefix` when a tag can't be worked out otherwise, and it's also on when stdin isn't a terminal or `CI` is set.
